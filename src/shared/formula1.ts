@@ -184,3 +184,27 @@ export interface F1TelemetryComparePayload {
   maxSpeedB: number;
   fetchedAt: string;
 }
+
+export interface F1TrackPoint {
+  x: number;
+  y: number;
+}
+
+export interface F1TrackCarPosition {
+  driverNumber: number;
+  acronym: string;
+  teamColour: string;
+  position: number | null;
+  x: number;
+  y: number;
+}
+
+export interface F1TrackMapPayload {
+  sessionKey: number;
+  lapNumber: number;
+  circuitName: string;
+  outline: F1TrackPoint[];
+  startPoint: F1TrackPoint | null;
+  cars: F1TrackCarPosition[];
+  fetchedAt: string;
+}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { matchHillProfile, SKI_JUMPING_HILLS } from "../../shared/hills";
 import {
   buildHillWindSensors,
   parseFollowPdaHtml,
@@ -108,5 +109,15 @@ describe("FIS Ski Jumping live parsers", () => {
     expect(explicit[0].isEstimated).toBe(false);
     expect(explicit[1].direction).toBe("tailwind");
     expect(explicit[2].direction).toBe("calm");
+  });
+
+  it("matches all major World Cup / Four Hills / Ski Flying hills by venue name", () => {
+    expect(SKI_JUMPING_HILLS.length).toBeGreaterThanOrEqual(20);
+    expect(matchHillProfile("Innsbruck (AUT)").towerStyle).toBe("bergisel");
+    expect(matchHillProfile("Garmisch-Partenkirchen (GER)").towerStyle).toBe("garmisch");
+    expect(matchHillProfile("Oslo (NOR)").towerStyle).toBe("holmenkollen");
+    expect(matchHillProfile("Planica (SLO)").isSkiFlying).toBe(true);
+    expect(matchHillProfile("Zhangjiakou (CHN)").towerStyle).toBe("snow-ruyi");
+    expect(matchHillProfile("Wisla (POL)").hasBridgeOutrun).toBe(true);
   });
 });

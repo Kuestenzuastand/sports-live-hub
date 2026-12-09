@@ -7,6 +7,7 @@ import { getF1SessionOverview, getF1Sessions } from "../../lib/api";
 import { TimingTower } from "./TimingTower";
 import { TelemetryCompare } from "./TelemetryCompare";
 import { StrategyPanel } from "./StrategyPanel";
+import { TrackMap } from "./TrackMap";
 
 export function Formula1View() {
   const [year, setYear] = useState<number>(2026);
@@ -177,13 +178,13 @@ export function Formula1View() {
           className={`sub-tab ${subTab === "timing" ? "active" : ""}`}
           onClick={() => setSubTab("timing")}
         >
-          🏁 Timing Tower &amp; Minisektoren
+          🏁 Timing, Trackmap &amp; Minisektoren
         </button>
         <button
           className={`sub-tab ${subTab === "telemetry" ? "active" : ""}`}
           onClick={() => setSubTab("telemetry")}
         >
-          📈 Runden-Telemetrie (2 Fahrer)
+          📈 Runden-Telemetrie &amp; Zoom (2 Fahrer)
         </button>
         <button
           className={`sub-tab ${subTab === "strategy" ? "active" : ""}`}
@@ -202,13 +203,25 @@ export function Formula1View() {
       ) : overview ? (
         <>
           {subTab === "timing" && (
-            <TimingTower
-              rows={overview.timingRows}
-              driverA={driverA}
-              driverB={driverB}
-              onSelectDriverA={(n) => setDriverA(n)}
-              onSelectDriverB={(n) => setDriverB(n)}
-            />
+            <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+              <TrackMap
+                sessionKey={overview.session.sessionKey}
+                selectedLap={overview.selectedLap}
+                timingRows={overview.timingRows}
+                driverA={driverA}
+                driverB={driverB}
+                trackStatus={overview.trackStatus}
+                onSelectDriverA={setDriverA}
+                onSelectDriverB={setDriverB}
+              />
+              <TimingTower
+                rows={overview.timingRows}
+                driverA={driverA}
+                driverB={driverB}
+                onSelectDriverA={(n) => setDriverA(n)}
+                onSelectDriverB={(n) => setDriverB(n)}
+              />
+            </div>
           )}
 
           {subTab === "telemetry" && (

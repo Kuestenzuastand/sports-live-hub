@@ -6,6 +6,7 @@ import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
   F1TelemetryComparePayload,
+  F1TrackMapPayload,
 } from "../../shared/formula1";
 
 async function apiFetch<T>(path: string): Promise<T> {
@@ -52,5 +53,14 @@ export function getF1TelemetryCompare(params: {
   });
   return apiFetch<F1TelemetryComparePayload>(
     `/api/v1/f1/session/${params.sessionKey}/telemetry?${qs.toString()}`,
+  );
+}
+
+export function getF1TrackMap(
+  sessionKey: number,
+  lap: number,
+): Promise<F1TrackMapPayload> {
+  return apiFetch<F1TrackMapPayload>(
+    `/api/v1/f1/session/${sessionKey}/trackmap?lap=${lap}`,
   );
 }

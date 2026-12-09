@@ -7,6 +7,9 @@ import type {
   F1SessionSummary,
   F1Stint,
   F1TelemetryComparePayload,
+  F1TrackCarPosition,
+  F1TrackMapPayload,
+  F1TrackPoint,
   F1WeatherPoint,
   TyreCompound,
 } from "../../shared/formula1";
@@ -414,6 +417,182 @@ export async function fetchF1TelemetryCompare(params: {
     deltaSeries,
     maxSpeedA: pointsA.reduce((m, p) => Math.max(m, p.speed), 0),
     maxSpeedB: pointsB.reduce((m, p) => Math.max(m, p.speed), 0),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+interface RawLocationSample {
+  driver_number: number;
+  date: string;
+  x: number;
+  y: number;
+  z?: number;
+}
+
+export async function fetchF1TrackMap(params: {
+  sessionKey: number;
+  lapNumber: number;
+  auth?: OpenF1AuthConfig;
+}): Promise<F1TrackMapPayload> {
+  const { sessionKey, lapNumber, auth } = params;
+
+  const [sessionsRaw, driversRaw, lapsRaw] = await Promise.all([
+    openF1Get<Array<Record<string, unknown>>>(`/sessions?session_key=${sessionKey}`, auth, 3600),
+    openF1Get<Array<Record<string, unknown>>>(`/drivers?session_key=${sessionKey}`, auth, 3600),
+    openF1Get<Array<Record<string, unknown>>>(
+      `/laps?session_key=${sessionKey}&lap_number=${Math.max(1, lapNumber)}`,
+      auth,
+      600,
+    ),
+  ]);
+
+  const s0 = sessionsRaw[0] ?? {};
+  const circuitName = String(s0.circuit_short_name ?? s0.location ?? "Circuit");
+  const driverMap = new Map<number, F1Driver>();
+  for (const d of driversRaw) {
+    const mapped = mapDriver(d);
+    if (!driverMap.has(mapped.driverNumber)) driverMap.set(mapped.driverNumber, mapped);
+  }
+
+  // Saubere Referenzrunde für die Streckenkontur wählen (mit date_start & lap_duration)
+  const validLaps = lapsRaw
+    .map(mapLap)
+    .filter((l) => l.dateStart && l.lapDuration && l.lapDuration > 45 && !l.isPitOutLap)
+    .sort((a, b) => (a.lapDuration ?? 999) - (b.lapDuration ?? 999));
+
+  let refLap = validLaps[0] ?? lapsRaw.map(mapLap).find((l) => l.dateStart);
+
+  // Falls auf Runde 1 oder letzter Runde keine komplette Referenzrunde vorhanden ist, Runde 5 als Kontur holen
+  let outlineLap = refLap;
+  if (!outlineLap?.lapDuration || !outlineLap.dateStart) {
+    const fallbackLaps = await openF1Get<Array<Record<string, unknown>>>(
+      `/laps?session_key=${sessionKey}&lap_number=5`,
+      auth,
+      1800,
+    );
+    outlineLap =
+      fallbackLaps
+        .map(mapLap)
+        .find((l) => l.dateStart && l.lapDuration && l.lapDuration > 45 && !l.isPitOutLap) ??
+      outlineLap;
+    if (!refLap) refLap = outlineLap;
+  }
+
+  if (!outlineLap?.dateStart || !refLap?.dateStart) {
+    return {
+      sessionKey,
+      lapNumber,
+      circuitName,
+      outline: [],
+      startPoint: null,
+      cars: [],
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  const outlineStartMs = Date.parse(outlineLap.dateStart);
+  const outlineDur = outlineLap.lapDuration ?? 95;
+  const outlineEndIso = new Date(outlineStartMs + (outlineDur + 1) * 1000).toISOString();
+
+  // Snapshot-Zeitpunkt: ~35% in die gewählte Runde hinein, damit alle Autos sauber auf der Strecke verteilt sind
+  const snapOffsetSec = Math.min(32, Math.max(8, (refLap.lapDuration ?? 90) * 0.35));
+  const snapStartMs = Date.parse(refLap.dateStart) + snapOffsetSec * 1000;
+  const snapStartIso = new Date(snapStartMs).toISOString();
+  const snapEndIso = new Date(snapStartMs + 2800).toISOString();
+
+  const [outlineRaw, snapRaw] = await Promise.all([
+    openF1Get<RawLocationSample[]>(
+      `/location?session_key=${sessionKey}&driver_number=${outlineLap.driverNumber}&date>=${encodeURIComponent(new Date(outlineStartMs).toISOString())}&date<=${encodeURIComponent(outlineEndIso)}`,
+      auth,
+      86400,
+    ),
+    openF1Get<RawLocationSample[]>(
+      `/location?session_key=${sessionKey}&date>=${encodeURIComponent(snapStartIso)}&date<=${encodeURIComponent(snapEndIso)}`,
+      auth,
+      600,
+    ),
+  ]);
+
+  // Ungültige (0,0) Punkte filtern
+  const cleanOutline = outlineRaw.filter((p) => p.x !== 0 || p.y !== 0);
+  if (cleanOutline.length < 10) {
+    return {
+      sessionKey,
+      lapNumber,
+      circuitName,
+      outline: [],
+      startPoint: null,
+      cars: [],
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  // Normierung in ViewBox 520 x 360 (mit Padding 34px, Seitenverhältnis erhalten, Y-Achse invertiert für Kartenansicht)
+  const W = 520;
+  const H = 360;
+  const PAD = 34;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of cleanOutline) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const scale = Math.min((W - PAD * 2) / spanX, (H - PAD * 2) / spanY);
+  const offX = (W - spanX * scale) / 2;
+  const offY = (H - spanY * scale) / 2;
+
+  const project = (x: number, y: number): F1TrackPoint => ({
+    x: Number((offX + (x - minX) * scale).toFixed(1)),
+    y: Number((H - (offY + (y - minY) * scale)).toFixed(1)),
+  });
+
+  // Kontur auf max. ~170 Punkte reduzieren für flüssiges SVG
+  const step = Math.max(1, Math.floor(cleanOutline.length / 170));
+  const outline: F1TrackPoint[] = [];
+  for (let i = 0; i < cleanOutline.length; i += step) {
+    outline.push(project(cleanOutline[i].x, cleanOutline[i].y));
+  }
+  const startPoint = outline[0] ?? null;
+
+  // Neueste Position je Fahrer aus dem Snapshot
+  const latestByDriver = new Map<number, RawLocationSample>();
+  for (const s of snapRaw) {
+    if (s.x === 0 && s.y === 0) continue;
+    const prev = latestByDriver.get(s.driver_number);
+    if (!prev || s.date > prev.date) {
+      latestByDriver.set(s.driver_number, s);
+    }
+  }
+
+  const cars: F1TrackCarPosition[] = [];
+  for (const [dNum, sample] of latestByDriver.entries()) {
+    const drv = driverMap.get(dNum);
+    const pt = project(sample.x, sample.y);
+    cars.push({
+      driverNumber: dNum,
+      acronym: drv?.acronym ?? `#${dNum}`,
+      teamColour: drv?.teamColour ?? "#94a3b8",
+      position: null,
+      x: pt.x,
+      y: pt.y,
+    });
+  }
+
+  return {
+    sessionKey,
+    lapNumber,
+    circuitName,
+    outline,
+    startPoint,
+    cars,
     fetchedAt: new Date().toISOString(),
   };
 }

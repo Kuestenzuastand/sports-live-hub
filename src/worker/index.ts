@@ -3,6 +3,7 @@ import {
   fetchF1SessionOverview,
   fetchF1Sessions,
   fetchF1TelemetryCompare,
+  fetchF1TrackMap,
 } from "./sports/formula1";
 
 export interface Env {
@@ -114,6 +115,18 @@ export default {
           auth: f1Auth,
         });
         return jsonResponse(payload, 200, 600);
+      }
+
+      const f1TrackMatch = pathname.match(/^\/api\/v1\/f1\/session\/(\d+)\/trackmap$/);
+      if (f1TrackMatch) {
+        const sessionKey = Number(f1TrackMatch[1]);
+        const lap = Number(searchParams.get("lap") ?? "10");
+        const payload = await fetchF1TrackMap({
+          sessionKey,
+          lapNumber: Number.isFinite(lap) && lap >= 1 ? lap : 10,
+          auth: f1Auth,
+        });
+        return jsonResponse(payload, 200, 300);
       }
 
       return jsonResponse({ error: "Unbekannter API-Endpunkt", path: pathname }, 404, 0);

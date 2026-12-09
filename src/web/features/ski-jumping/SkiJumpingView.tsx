@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import {
+  SKI_JUMPING_HILLS,
+  matchHillProfile,
+} from "../../../shared/hills";
 import type {
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
@@ -25,6 +29,7 @@ export function SkiJumpingView() {
   const [simTick, setSimTick] = useState<number>(0);
   const [favNations, setFavNations] = useState<string[]>(["AUT", "GER"]);
   const [subTab, setSubTab] = useState<"live" | "gwc">("live");
+  const [hillOverrideId, setHillOverrideId] = useState<string>("auto");
 
   // Event-Presets & Gesamtweltcup aus deinem Kalender-Repo laden
   useEffect(() => {
@@ -76,10 +81,24 @@ export function SkiJumpingView() {
     return () => window.clearInterval(id);
   }, [simulating]);
 
+  const activeHill = useMemo(() => {
+    if (hillOverrideId !== "auto") {
+      const found = SKI_JUMPING_HILLS.find((h) => h.id === hillOverrideId);
+      if (found) return found;
+    }
+    return matchHillProfile(
+      rawLive?.eventPlace ?? "",
+      rawLive?.hillSize,
+      rawLive?.kPoint,
+    );
+  }, [hillOverrideId, rawLive?.eventPlace, rawLive?.hillSize, rawLive?.kPoint]);
+
   const data = useMemo(() => {
     if (!rawLive) return null;
-    return simulating ? buildSimulatedSkiJumpingTick(rawLive, simTick) : rawLive;
-  }, [rawLive, simulating, simTick]);
+    return simulating
+      ? buildSimulatedSkiJumpingTick(rawLive, simTick, activeHill.hillSize, activeHill.kPoint)
+      : rawLive;
+  }, [rawLive, simulating, simTick, activeHill.hillSize, activeHill.kPoint]);
 
   const toggleNation = (nat: string) => {
     setFavNations((prev) =>
@@ -130,6 +149,19 @@ export function SkiJumpingView() {
             Laden
           </button>
         </div>
+
+        <select
+          value={hillOverrideId}
+          onChange={(e) => setHillOverrideId(e.target.value)}
+          title="Schanzen-Architektur (Automatisch nach Event oder jede Weltcup-Schanze direkt ansehen)"
+        >
+          <option value="auto">🏔️ Schanze: Automatisch ({activeHill.place})</option>
+          {SKI_JUMPING_HILLS.map((h) => (
+            <option key={h.id} value={h.id}>
+              {h.place} – {h.hillName} (HS{h.hillSize})
+            </option>
+          ))}
+        </select>
 
         <div style={{ marginLeft: "auto", display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
           <button
@@ -251,7 +283,7 @@ export function SkiJumpingView() {
         <>
           {/* Obere Sektion: Links SVG-Schanze mit Windmessern, Rechts Aktueller & Nächster Springer */}
           <div className="grid-sj-top">
-            <HillWindVisualizer data={data} isSimulating={simulating} />
+            <HillWindVisualizer data={data} hill={activeHill} isSimulating={simulating} />
 
             <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
               {/* Aktueller Springer + Startampel */}

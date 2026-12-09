@@ -12,6 +12,8 @@ import type {
 export function buildSimulatedSkiJumpingTick(
   base: SkiJumpingLivePayload,
   tick: number,
+  overrideHillSize?: number,
+  overrideKPoint?: number,
 ): SkiJumpingLivePayload {
   const pool =
     base.standings.length >= 6
@@ -65,11 +67,13 @@ export function buildSimulatedSkiJumpingTick(
   const light: StartLightStatus =
     phase === 1 ? "red" : phase >= 3 ? "green" : "yellow";
 
+  const effHs = overrideHillSize ?? base.hillSize;
+  const effK = overrideKPoint ?? base.kPoint;
   const gate = (active.gate ?? 16) + (avgWind > 1.1 ? -1 : 0);
   const toBeatMeters = Number(
     Math.min(
-      base.hillSize + 3,
-      Math.max(base.kPoint - 4, base.kPoint + 11.5 - avgWind * 4.2),
+      effHs + 5,
+      Math.max(effK - 4, effK + (effHs - effK) * 0.72 - avgWind * 4.5),
     ).toFixed(1),
   );
 
