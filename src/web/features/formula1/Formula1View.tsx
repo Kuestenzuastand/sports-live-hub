@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
 } from "../../../shared/formula1";
+import { LiveStatusBar, type LiveDataMode } from "../../components/LiveStatusBar";
 import { getF1SessionOverview, getF1Sessions } from "../../lib/api";
 import { TimingTower } from "./TimingTower";
 import { TelemetryCompare } from "./TelemetryCompare";
@@ -23,7 +24,7 @@ export function Formula1View() {
 
   const [driverA, setDriverA] = useState<number>(1);
   const [driverB, setDriverB] = useState<number>(4);
-  const [replaying, setReplaying] = useState<boolean>(false);
+  const [isFetching, setIsFetching] = useState<boolean>(false);
 
   // Sessions eines Jahres laden
   useEffect(() => {
@@ -37,7 +38,6 @@ export function Formula1View() {
             res.sessions.find((s) => s.sessionName.toLowerCase() === "race") ?? res.sessions[0];
           setSessionKey(preferred.sessionKey);
           setSelectedLap(null);
-          setReplaying(false);
         }
       })
       .catch((e) => {
@@ -55,53 +55,77 @@ export function Formula1View() {
     return () => window.clearTimeout(t);
   }, [sliderLap]);
 
-  // Session-Übersicht + Timing + Strategie laden
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
+  const loadOverview = useCallback(async () => {
+    setIsFetching(true);
     setError(null);
-    getF1SessionOverview(sessionKey, selectedLap)
-      .then((res) => {
-        if (cancelled) return;
-        setOverview(res);
-        setSliderLap(null);
-        setLoading(false);
-        const nums = new Set(res.drivers.map((d) => d.driverNumber));
-        if (res.timingRows.length >= 2) {
-          if (!nums.has(driverA)) setDriverA(res.timingRows[0].driver.driverNumber);
-          if (!nums.has(driverB)) setDriverB(res.timingRows[1].driver.driverNumber);
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) {
-          setError(e instanceof Error ? e.message : String(e));
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionKey, selectedLap, reloadNonce]);
+    try {
+      const res = await getF1SessionOverview(sessionKey, selectedLap);
+      setOverview(res);
+      setSliderLap(null);
+      const nums = new Set(res.drivers.map((d) => d.driverNumber));
+      if (res.timingRows.length >= 2) {
+        setDriverA((prev) => (nums.has(prev) ? prev : res.timingRows[0].driver.driverNumber));
+        setDriverB((prev) => (nums.has(prev) ? prev : res.timingRows[1].driver.driverNumber));
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+      setIsFetching(false);
+    }
+  }, [sessionKey, selectedLap]);
 
-  // Runden-Replay-Timer (schaltet im Replay-Modus alle 3.5s eine Runde weiter)
   useEffect(() => {
-    if (!replaying || !overview) return;
+    setLoading(true);
+    loadOverview();
+  }, [loadOverview, reloadNonce]);
+
+  // Automatischer 5-Sekunden-Live-Abruf, wenn eine F1-Session tatsächlich gerade läuft
+  const f1LiveMode: LiveDataMode = useMemo(() => {
+    if (overview?.isLiveSession) return overview.liveAuthConfigured ? "live" : "standby";
+    return "archive";
+  }, [overview]);
+
+  const f1PollSec = f1LiveMode === "live" ? 5 : null;
+
+  useEffect(() => {
+    if (!f1PollSec) return;
     const id = window.setInterval(() => {
-      setSelectedLap((prev) => {
-        const cur = prev ?? 1;
-        if (cur >= overview.totalLaps) {
-          setReplaying(false);
-          return overview.totalLaps;
-        }
-        return cur + 1;
-      });
-    }, 3500);
+      loadOverview();
+    }, f1PollSec * 1000);
     return () => window.clearInterval(id);
-  }, [replaying, overview?.totalLaps]);
+  }, [f1PollSec, loadOverview]);
+
+  const sessionDateLabel = overview?.session.dateStart
+    ? new Date(overview.session.dateStart).toLocaleDateString("de-DE")
+    : "";
 
   return (
     <div>
-      {/* Steuerleiste: Saison, Session & Runden-Replay */}
+      {/* Klare Live-Daten-Statusleiste */}
+      <LiveStatusBar
+        mode={f1LiveMode}
+        isFetching={isFetching}
+        lastUpdatedIso={overview?.fetchedAt ?? null}
+        pollIntervalSec={f1PollSec}
+        sourceLabel={
+          overview
+            ? `Formel 1 · ${overview.session.circuitShortName} (${overview.session.sessionName})`
+            : "Formel 1 · OpenF1"
+        }
+        detailText={
+          f1LiveMode === "live"
+            ? "Echtzeit-Rennabruf aktiv"
+            : f1LiveMode === "standby"
+              ? "Session läuft – für F1-Echtzeitdaten OpenF1 Live-Token im Worker hinterlegen"
+              : sessionDateLabel
+                ? `Abgeschlossene Session vom ${sessionDateLabel}`
+                : "Historische Session-Daten"
+        }
+        onRefresh={loadOverview}
+      />
+
+      {/* Steuerleiste: Saison, Session & Runden-Auswahl */}
       <div className="controls-bar">
         <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
           <option value={2026}>Saison 2026</option>
@@ -114,9 +138,8 @@ export function Formula1View() {
           onChange={(e) => {
             setSessionKey(Number(e.target.value));
             setSelectedLap(null);
-            setReplaying(false);
           }}
-          style={{ maxWidth: "340px" }}
+          style={{ maxWidth: "360px" }}
         >
           {sessions.length === 0 && (
             <option value={11436}>Abu Dhabi GP 2026 – Race</option>
@@ -138,18 +161,6 @@ export function Formula1View() {
               flexWrap: "wrap",
             }}
           >
-            <button
-              className={`btn ${replaying ? "active-sim" : ""}`}
-              onClick={() => {
-                if (!replaying && (selectedLap === null || selectedLap >= overview.totalLaps)) {
-                  setSelectedLap(1);
-                }
-                setReplaying((r) => !r);
-              }}
-            >
-              {replaying ? "⏸ Replay pausieren" : "▶ Runden-Replay"}
-            </button>
-
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <span className="num" style={{ fontSize: "0.82rem", fontWeight: 700 }}>
                 Runde {sliderLap ?? overview.selectedLap} / {overview.totalLaps}
@@ -160,23 +171,11 @@ export function Formula1View() {
                 max={overview.totalLaps}
                 value={sliderLap ?? overview.selectedLap}
                 onChange={(e) => {
-                  setReplaying(false);
                   setSliderLap(Number(e.target.value));
                 }}
-                style={{ width: "145px" }}
+                style={{ width: "160px" }}
               />
             </div>
-
-            <span
-              className={`pill ${overview.liveAuthConfigured ? "green" : "blue"}`}
-              title={
-                overview.liveAuthConfigured
-                  ? "OpenF1 Live-Auth im Worker aktiv"
-                  : "OpenF1 Free aktiv (alle abgeschlossenen Sessions & Replay kostenlos; für Live-Rennen 2027 kann später ein OpenF1-Token im Worker hinterlegt werden)"
-              }
-            >
-              {overview.liveAuthConfigured ? "OpenF1 Live-Token OK" : "OpenF1 Free / Replay"}
-            </span>
           </div>
         )}
       </div>

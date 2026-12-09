@@ -364,8 +364,22 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
     // Fallback: leere Standings
   }
 
+  // Prüfe parallel bei anstehenden Events per kleinem live.xml-Ping, ob eines gerade LIVE läuft!
+  const presets = await Promise.all(
+    PRESET_EVENTS.map(async (p) => {
+      if (p.status !== "upcoming") return p;
+      const xml = await fetchFisText(`/jp-${p.codex}/live.xml`);
+      if (!xml) return p;
+      const { isLiveActive } = parseLiveXmlVersion(xml);
+      if (isLiveActive) {
+        return { ...p, status: "live" as const };
+      }
+      return p;
+    }),
+  );
+
   return {
-    presets: PRESET_EVENTS,
+    presets,
     overallWc,
     calendarGeneratedUtc,
   };

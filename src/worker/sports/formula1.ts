@@ -404,6 +404,15 @@ export async function fetchF1SessionOverview(
     });
   }
 
+  const nowMs = Date.now();
+  const startMs = session.dateStart ? Date.parse(session.dateStart) : NaN;
+  const endMs = session.dateEnd ? Date.parse(session.dateEnd) : NaN;
+  const isLiveSession =
+    Number.isFinite(startMs) &&
+    Number.isFinite(endMs) &&
+    nowMs >= startMs - 15 * 60_000 &&
+    nowMs <= endMs + 30 * 60_000;
+
   return {
     session,
     totalLaps,
@@ -419,6 +428,7 @@ export async function fetchF1SessionOverview(
     stints: stints.filter((s) => s.lapStart <= selectedLap),
     pits: pits.filter((p) => p.lapNumber <= selectedLap),
     lapTimesByDriver,
+    isLiveSession,
     liveAuthConfigured: Boolean(auth?.username && auth?.password),
     fetchedAt: new Date().toISOString(),
   };

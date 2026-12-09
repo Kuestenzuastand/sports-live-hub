@@ -4,7 +4,6 @@ import type { SkiJumpingLivePayload, WindSensorReading } from "../../../shared/s
 interface Props {
   data: SkiJumpingLivePayload;
   hill: SkiJumpingHillProfile;
-  isSimulating: boolean;
 }
 
 function sensorColor(dir: WindSensorReading["direction"]): string {
@@ -322,7 +321,7 @@ function SkiJumpTowerArchitecture({ hill }: { hill: SkiJumpingHillProfile }) {
  * mit geschwungener verschneiter Aufsprung-Schüssel, Tannenreisig-Weitenmarkierungen,
  * Sprungrichterturm, charakteristischem Schanzenturm und 5 Windmessern links & rechts.
  */
-export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
+export function HillWindVisualizer({ data, hill }: Props) {
   const jumper = data.currentJumper;
   const hillSize = hill.hillSize || data.hillSize || 134;
   const kPoint = hill.kPoint || data.kPoint || Math.round(hillSize * 0.89);
@@ -412,19 +411,19 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-          {isSimulating ? (
-            <span className="pill purple">
-              <span className="pulse-dot" /> 5-Sektor-Simulation aktiv
+          {data.isLiveActive ? (
+            <span className="pill live">
+              <span className="pulse-dot" /> Live-Winddaten
             </span>
           ) : isEstimatedSensors ? (
             <span
               className="pill muted"
-              title="FIS veröffentlicht im öffentlichen Feed den gemittelten Windwert; Einzelsensoren werden aktiv, sobald FIS sie im Live-Stream liefert."
+              title="Offizieller FIS-Windwert des letzten Sprungs"
             >
-              FIS-Mittelwert
+              FIS-Windwert
             </span>
           ) : (
-            <span className="pill green">Einzelsensoren live</span>
+            <span className="pill green">Einzelsensoren</span>
           )}
         </div>
       </div>

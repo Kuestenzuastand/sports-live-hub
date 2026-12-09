@@ -148,6 +148,7 @@ export interface F1SessionOverviewPayload {
     number,
     Array<{ lap: number; time: number; compound: TyreCompound; isPit: boolean }>
   >;
+  isLiveSession: boolean;
   liveAuthConfigured: boolean;
   fetchedAt: string;
 }
