@@ -5,11 +5,13 @@ import type {
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
   SkiJumpingPresetEvent,
+  SkiJumpingScheduleItem,
   SkiJumpingStandingRow,
   StartLightStatus,
   WindHistoryPoint,
   WindSensorReading,
 } from "../../shared/ski-jumping";
+import { matchHillProfile } from "../../shared/hills";
 
 const FIS_LIVE_BASE = "https://live.fis.novius.net";
 const FIS_LIVE_FALLBACK = "https://live.fis-ski.com";
@@ -343,9 +345,26 @@ async function fetchFisText(path: string): Promise<string> {
   return "";
 }
 
+interface RawCalendarScheduleItem {
+  race_id?: string;
+  codex?: string | null;
+  category?: string;
+  place?: string;
+  country?: string;
+  date?: string;
+  start_utc?: string | null;
+  gender?: string;
+  discipline?: string;
+  is_qualification?: boolean;
+  is_team?: boolean;
+  hill_info?: string | null;
+  has_results?: boolean;
+}
+
 export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<SkiJumpingEventsPayload> {
   let overallWc: { men: OverallWcEntry[]; women: OverallWcEntry[] } = { men: [], women: [] };
   let calendarGeneratedUtc: string | null = null;
+  let schedule: SkiJumpingScheduleItem[] = [];
 
   try {
     const resp = await fetch(calendarStatusUrl, { headers: { "User-Agent": USER_AGENT } });
@@ -353,33 +372,106 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
       const json = (await resp.json()) as {
         generated_utc?: string;
         standings_overall_wc?: { men?: OverallWcEntry[]; women?: OverallWcEntry[] };
+        schedule?: RawCalendarScheduleItem[];
       };
       calendarGeneratedUtc = json.generated_utc ?? null;
       overallWc = {
         men: json.standings_overall_wc?.men ?? [],
         women: json.standings_overall_wc?.women ?? [],
       };
+      if (Array.isArray(json.schedule)) {
+        schedule = json.schedule
+          .filter((s) => Boolean(s.race_id && s.place && s.date))
+          .map((s) => ({
+            raceId: String(s.race_id),
+            codex: s.codex ? String(s.codex).padStart(4, "0") : null,
+            category: String(s.category ?? "WC"),
+            place: String(s.place),
+            country: String(s.country ?? ""),
+            date: String(s.date),
+            startUtc: s.start_utc ?? null,
+            gender: (s.gender === "l" || s.gender === "w" ? "l" : s.gender === "a" ? "a" : "m"),
+            discipline: String(s.discipline ?? "Einzel"),
+            isQualification: Boolean(s.is_qualification),
+            isTeam: Boolean(s.is_team),
+            hillInfo: s.hill_info ?? null,
+            hasResults: Boolean(s.has_results),
+          }));
+      }
     }
   } catch {
-    // Fallback: leere Standings
+    // Fallback auf statische Presets
   }
 
-  // Prüfe parallel bei anstehenden Events per kleinem live.xml-Ping, ob eines gerade LIVE läuft!
+  const nowMs = Date.now();
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+
+  // Nächstes anstehendes Springen für den Live-Countdown bestimmen
+  const nextUpcoming =
+    schedule.find((s) => {
+      if (s.hasResults) return false;
+      if (s.startUtc) return Date.parse(s.startUtc) > nowMs - 2 * 3600_000;
+      return s.date >= todayStr;
+    }) ?? null;
+
+  // Dynamische Preset-Liste aus dem gesamten Saison-Kalender (alle Events mit Codex) + Wisla-Archiv
+  const presetMap = new Map<string, SkiJumpingPresetEvent>();
+  for (const s of schedule) {
+    if (!s.codex) continue;
+    const hill = matchHillProfile(s.place);
+    const gLabel = s.gender === "m" ? "Herren" : s.gender === "l" ? "Damen" : "Mixed";
+    const dateDe = s.date.split("-").reverse().slice(0, 2).join(".");
+    const status: SkiJumpingPresetEvent["status"] = s.hasResults ? "finished" : "upcoming";
+    presetMap.set(s.codex, {
+      codex: s.codex,
+      label: `${s.place} – ${gLabel} ${s.discipline} (${dateDe})`,
+      place: s.country ? `${s.place} (${s.country})` : s.place,
+      date: s.date,
+      startUtc: s.startUtc,
+      gender: s.gender,
+      category: s.category,
+      isQualification: s.isQualification,
+      hillSize: hill.hillSize,
+      kPoint: hill.kPoint,
+      status,
+    });
+  }
+
+  // Fallback/Archiv-Presets ergänzen, falls noch nicht enthalten
+  for (const p of PRESET_EVENTS) {
+    if (!presetMap.has(p.codex)) {
+      presetMap.set(p.codex, p);
+    }
+  }
+
+  const allPresets = [...presetMap.values()];
+
+  // Nur Events rund um heute (±2 Tage) per live.xml anpingen, um laufende Springen sofort als LIVE zu markieren
+  const twoDaysMs = 2 * 86_400_000;
   const presets = await Promise.all(
-    PRESET_EVENTS.map(async (p) => {
+    allPresets.map(async (p) => {
       if (p.status !== "upcoming") return p;
+      const evMs = Date.parse(p.startUtc ?? `${p.date}T12:00:00Z`);
+      if (!Number.isFinite(evMs) || Math.abs(evMs - nowMs) > twoDaysMs) return p;
       const xml = await fetchFisText(`/jp-${p.codex}/live.xml`);
       if (!xml) return p;
       const { isLiveActive } = parseLiveXmlVersion(xml);
-      if (isLiveActive) {
-        return { ...p, status: "live" as const };
-      }
-      return p;
+      return isLiveActive ? { ...p, status: "live" as const } : p;
     }),
   );
 
+  // Sortierung: LIVE ganz oben, dann anstehende chronologisch, dann beendete (neueste zuerst)
+  presets.sort((a, b) => {
+    const order = { live: 0, upcoming: 1, finished: 2 };
+    if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
+    if (a.status === "finished") return b.date.localeCompare(a.date);
+    return (a.startUtc ?? a.date).localeCompare(b.startUtc ?? b.date);
+  });
+
   return {
     presets,
+    nextUpcoming,
+    schedule,
     overallWc,
     calendarGeneratedUtc,
   };

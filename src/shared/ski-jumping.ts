@@ -99,13 +99,35 @@ export interface SkiJumpingPresetEvent {
   label: string;
   place: string;
   date: string;
+  startUtc?: string | null;
+  gender?: "m" | "l" | "a";
+  category?: string;
+  isQualification?: boolean;
   hillSize: number;
   kPoint: number;
   status: "live" | "upcoming" | "finished";
 }
 
+export interface SkiJumpingScheduleItem {
+  raceId: string;
+  codex: string | null;
+  category: string;
+  place: string;
+  country: string;
+  date: string;
+  startUtc: string | null;
+  gender: "m" | "l" | "a";
+  discipline: string;
+  isQualification: boolean;
+  isTeam: boolean;
+  hillInfo: string | null;
+  hasResults: boolean;
+}
+
 export interface SkiJumpingEventsPayload {
   presets: SkiJumpingPresetEvent[];
+  nextUpcoming: SkiJumpingScheduleItem | null;
+  schedule: SkiJumpingScheduleItem[];
   overallWc: {
     men: OverallWcEntry[];
     women: OverallWcEntry[];
