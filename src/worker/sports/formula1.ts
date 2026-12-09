@@ -97,14 +97,49 @@ async function getBearerToken(auth?: OpenF1AuthConfig): Promise<string | null> {
   }
 }
 
+async function readEdgeCache<T>(cacheKeyUrl: string): Promise<T | null> {
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (!cache) return null;
+    const hit = await cache.match(cacheKeyUrl);
+    if (!hit) return null;
+    return (await hit.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function writeEdgeCache(cacheKeyUrl: string, data: unknown, ttlSec: number): Promise<void> {
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (!cache) return;
+    const resp = new Response(JSON.stringify(data), {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${ttlSec}`,
+      },
+    });
+    await cache.put(cacheKeyUrl, resp);
+  } catch {
+    // Ignore edge cache errors in unit tests / local runtimes
+  }
+}
+
 async function openF1Get<T>(
   pathWithQuery: string,
   auth?: OpenF1AuthConfig,
-  cacheTtlSec = 1800,
+  cacheTtlSec = 3600,
 ): Promise<T> {
   const cached = responseCache.get(pathWithQuery);
   if (cached && Date.now() < cached.expiresAt) {
     return cached.data as T;
+  }
+
+  const edgeKey = `https://cache.sports-live-hub.internal/openf1${pathWithQuery}`;
+  const edgeHit = await readEdgeCache<T>(edgeKey);
+  if (edgeHit !== null) {
+    setCache(pathWithQuery, edgeHit, cacheTtlSec);
+    return edgeHit;
   }
 
   const pending = inFlightRequests.get(pathWithQuery);
@@ -125,21 +160,16 @@ async function openF1Get<T>(
     }
 
     let lastStatus = 0;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      await waitForRateLimitSlot(token ? 180 : 420);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await waitForRateLimitSlot(token ? 180 : 520);
 
-      const resp = await fetch(url, {
-        headers,
-        cf: {
-          cacheEverything: true,
-          cacheTtl: cacheTtlSec,
-        },
-      } as RequestInit);
-
+      const resp = await fetch(url, { headers });
       lastStatus = resp.status;
+
       if (resp.status === 429 || resp.status >= 500) {
-        const backoffMs = 900 * Math.pow(1.8, attempt);
-        await new Promise((r) => setTimeout(r, backoffMs));
+        const retryAfter = Number(resp.headers.get("Retry-After") ?? "0");
+        const backoffMs = retryAfter > 0 ? retryAfter * 1000 : 1100 * Math.pow(1.65, attempt);
+        await new Promise((r) => setTimeout(r, Math.min(6000, backoffMs)));
         continue;
       }
       if (!resp.ok) {
@@ -147,6 +177,7 @@ async function openF1Get<T>(
       }
       const data = (await resp.json()) as T;
       setCache(pathWithQuery, data, cacheTtlSec);
+      await writeEdgeCache(edgeKey, data, cacheTtlSec);
       return data;
     }
 
@@ -158,6 +189,19 @@ async function openF1Get<T>(
     return await exec;
   } finally {
     inFlightRequests.delete(pathWithQuery);
+  }
+}
+
+async function openF1GetOptional<T>(
+  pathWithQuery: string,
+  fallback: T,
+  auth?: OpenF1AuthConfig,
+  cacheTtlSec = 3600,
+): Promise<T> {
+  try {
+    return await openF1Get<T>(pathWithQuery, auth, cacheTtlSec);
+  } catch {
+    return fallback;
   }
 }
 
@@ -243,19 +287,16 @@ export async function fetchF1SessionOverview(
   requestedLap: number | null,
   auth?: OpenF1AuthConfig,
 ): Promise<F1SessionOverviewPayload> {
-  // Gestaffelte Abrufe (je 2-3 parallel), um OpenF1 Free Rate-Limit (3 Req/s) sauber einzuhalten
-  const [sessionsRaw, driversRaw, lapsRaw] = await Promise.all([
-    openF1Get<Array<Record<string, unknown>>>(`/sessions?session_key=${sessionKey}`, auth, 3600),
-    openF1Get<Array<Record<string, unknown>>>(`/drivers?session_key=${sessionKey}`, auth, 3600),
-    openF1Get<Array<Record<string, unknown>>>(`/laps?session_key=${sessionKey}`, auth, 300),
-  ]);
+  // Sequentielle Kern-Abrufe + Edge-Cache verhindern 429-Bursts auf Cloudflare-IPs
+  const sessionsRaw = await openF1Get<Array<Record<string, unknown>>>(`/sessions?session_key=${sessionKey}`, auth, 21600);
+  const driversRaw = await openF1Get<Array<Record<string, unknown>>>(`/drivers?session_key=${sessionKey}`, auth, 21600);
+  const lapsRaw = await openF1Get<Array<Record<string, unknown>>>(`/laps?session_key=${sessionKey}`, auth, 7200);
 
-  const [stintsRaw, pitsRaw, weatherRaw, rcRaw] = await Promise.all([
-    openF1Get<Array<Record<string, unknown>>>(`/stints?session_key=${sessionKey}`, auth, 300),
-    openF1Get<Array<Record<string, unknown>>>(`/pit?session_key=${sessionKey}`, auth, 300),
-    openF1Get<Array<Record<string, unknown>>>(`/weather?session_key=${sessionKey}`, auth, 300),
-    openF1Get<Array<Record<string, unknown>>>(`/race_control?session_key=${sessionKey}`, auth, 120),
-  ]);
+  // Sekundär-Daten mit Graceful Fallback, damit die Pit Wall auch bei OpenF1-Last nie komplett abbricht
+  const stintsRaw = await openF1GetOptional<Array<Record<string, unknown>>>(`/stints?session_key=${sessionKey}`, [], auth, 7200);
+  const pitsRaw = await openF1GetOptional<Array<Record<string, unknown>>>(`/pit?session_key=${sessionKey}`, [], auth, 7200);
+  const weatherRaw = await openF1GetOptional<Array<Record<string, unknown>>>(`/weather?session_key=${sessionKey}`, [], auth, 7200);
+  const rcRaw = await openF1GetOptional<Array<Record<string, unknown>>>(`/race_control?session_key=${sessionKey}`, [], auth, 3600);
 
   const s0 = sessionsRaw[0] ?? {};
   const session: F1SessionSummary = {
