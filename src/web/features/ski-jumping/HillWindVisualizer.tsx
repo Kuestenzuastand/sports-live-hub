@@ -18,296 +18,309 @@ function formatWind(ms: number | null): string {
   return `${ms > 0 ? "+" : ""}${ms.toFixed(2)} m/s`;
 }
 
-/** Hintergrund-Kulisse (Alpen, Dolomiten, Schwarzwald, Polarlicht, Stadion, Stadt) */
-function HillBackdrop({ backdrop }: { backdrop: SkiJumpingHillProfile["backdrop"] }) {
-  switch (backdrop) {
-    case "aurora":
-      return (
-        <g opacity="0.85">
-          <path
-            d="M 40 70 Q 200 15 370 55 T 720 35 L 720 115 Q 520 80 350 110 T 40 120 Z"
-            fill="url(#auroraGrad)"
-            opacity="0.45"
-          />
-          <path d="M 0 185 L 130 128 L 260 165 L 430 118 L 600 158 L 760 122 L 760 220 L 0 220 Z" fill="#0c1b2e" />
-        </g>
-      );
-    case "alps-sharp":
-      return (
+/** Berg- & Himmelskulisse passend zur jeweiligen Schanze */
+function HillSkyAndMountains({ hill }: { hill: SkiJumpingHillProfile }) {
+  return (
+    <g>
+      {/* Winter-Abendhimmel */}
+      <rect width="780" height="450" fill="url(#winterSky)" />
+
+      {/* Polarlicht bei Ruka */}
+      {hill.backdrop === "aurora" && (
+        <path
+          d="M 30 68 Q 210 10 390 54 T 750 28 L 750 110 Q 530 72 360 108 T 30 116 Z"
+          fill="url(#auroraGrad)"
+          opacity="0.5"
+        />
+      )}
+
+      {/* Gebirgs-Silhouette je nach Region */}
+      {hill.backdrop === "alps-sharp" || hill.backdrop === "dolomites" ? (
         <g>
           <path
-            d="M 0 190 L 90 95 L 165 142 L 245 72 L 330 135 L 445 68 L 535 128 L 635 80 L 760 155 L 760 230 L 0 230 Z"
-            fill="#101d35"
+            d="M 0 210 L 72 108 L 138 148 L 218 76 L 302 138 L 392 86 L 478 134 L 566 68 L 652 128 L 725 94 L 780 155 L 780 265 L 0 265 Z"
+            fill="#14233d"
           />
-          <path d="M 245 72 L 222 104 L 246 95 L 268 106 Z" fill="#cbd5e1" opacity="0.22" />
-          <path d="M 445 68 L 420 102 L 446 93 L 470 105 Z" fill="#cbd5e1" opacity="0.22" />
-          <path d="M 635 80 L 615 106 L 636 98 L 656 108 Z" fill="#cbd5e1" opacity="0.2" />
-        </g>
-      );
-    case "dolomites":
-      return (
-        <g>
+          {/* Schneegipfel-Schimmer */}
           <path
-            d="M 0 195 L 75 110 L 115 135 L 165 76 L 210 125 L 265 92 L 325 145 L 465 82 L 505 122 L 560 72 L 620 130 L 690 98 L 760 160 L 760 230 L 0 230 Z"
-            fill="#161f38"
+            d="M 218 76 L 195 112 L 222 100 L 244 114 Z M 566 68 L 542 104 L 568 94 L 592 108 Z M 72 108 L 55 134 L 74 126 L 92 138 Z"
+            fill={hill.backdrop === "dolomites" ? "#fecdd3" : "#e2e8f0"}
+            opacity="0.26"
           />
-          <path d="M 165 76 L 152 105 L 178 102 Z M 560 72 L 544 102 L 575 100 Z" fill="#fda4af" opacity="0.16" />
         </g>
-      );
-    case "forest":
-      return (
+      ) : hill.backdrop === "forest" ? (
         <g>
-          <path d="M 0 195 Q 190 120 380 148 T 760 180 L 760 235 L 0 235 Z" fill="#0d1c29" />
-          {/* Tannenwald-Silhouetten links & rechts */}
-          {[35, 68, 102, 138, 174, 588, 622, 658, 692, 725].map((x, i) => {
-            const y = 175 + (i % 3) * 14;
+          <path d="M 0 220 Q 170 128 390 152 T 780 200 L 780 270 L 0 270 Z" fill="#102232" />
+          {/* Verschneite Tannen links & rechts am Berghang */}
+          {[42, 74, 108, 144, 182, 598, 636, 672, 706, 740].map((x, i) => {
+            const y = 186 + (i % 3) * 16;
             return (
-              <path
-                key={x}
-                d={`M ${x} ${y - 26} L ${x - 13} ${y} L ${x - 6} ${y} L ${x - 16} ${y + 18} L ${x + 16} ${y + 18} L ${x + 6} ${y} L ${x + 13} ${y} Z`}
-                fill="#112a2e"
-                opacity="0.9"
-              />
+              <g key={x} opacity="0.9">
+                <path
+                  d={`M ${x} ${y - 26} L ${x - 13} ${y} L ${x - 6} ${y} L ${x - 16} ${y + 18} L ${x + 16} ${y + 18} L ${x + 6} ${y} L ${x + 13} ${y} Z`}
+                  fill="#0e292b"
+                />
+                <path
+                  d={`M ${x} ${y - 26} L ${x - 7} ${y - 12} L ${x + 7} ${y - 12} Z`}
+                  fill="#cbd5e1"
+                  opacity="0.4"
+                />
+              </g>
             );
           })}
         </g>
-      );
-    case "city-night":
-      return (
-        <g>
-          <path d="M 0 195 Q 190 145 380 160 T 760 190 L 760 235 L 0 235 Z" fill="#0e172c" />
-          {/* Dezente Stadtlichter am Horizont */}
-          {[55, 88, 118, 152, 188, 575, 608, 642, 678, 712].map((x, i) => (
-            <circle
-              key={x}
-              cx={x}
-              cy={175 + (i % 3) * 7}
-              r="1.7"
-              fill={i % 2 === 0 ? "#fde68a" : "#7dd3fc"}
-              opacity="0.55"
-            />
-          ))}
-        </g>
-      );
-    case "stadium":
-      return (
-        <g>
-          <path d="M 0 190 Q 380 135 760 190 L 760 235 L 0 235 Z" fill="#0f1b30" />
-          {/* Flutlichtmasten links & rechts */}
-          <g stroke="#334155" strokeWidth="2.5">
-            <line x1="92" y1="88" x2="92" y2="215" />
-            <line x1="668" y1="88" x2="668" y2="215" />
-          </g>
-          <rect x="78" y="80" width="28" height="10" rx="2" fill="#e0f2fe" opacity="0.7" />
-          <rect x="654" y="80" width="28" height="10" rx="2" fill="#e0f2fe" opacity="0.7" />
-        </g>
-      );
-    default:
-      return (
-        <g>
-          <path
-            d="M 0 195 L 140 120 L 285 152 L 420 105 L 575 148 L 760 112 L 760 230 L 0 230 Z"
-            fill="#101c33"
+      ) : (
+        <path
+          d="M 0 215 L 130 138 L 265 162 L 395 118 L 540 155 L 680 124 L 780 175 L 780 265 L 0 265 Z"
+          fill="#14243e"
+        />
+      )}
+
+      {/* Stadtlichter im Hintergrund (Oslo / Sapporo) */}
+      {hill.backdrop === "city-night" &&
+        [52, 86, 122, 160, 198, 588, 624, 660, 698, 734].map((x, i) => (
+          <circle
+            key={x}
+            cx={x}
+            cy={188 + (i % 3) * 7}
+            r="1.8"
+            fill={i % 2 === 0 ? "#fde68a" : "#7dd3fc"}
+            opacity="0.65"
           />
-        </g>
-      );
-  }
-}
+        ))}
 
-/** Markante Frontal-Architektur des jeweiligen Schanzenturms (Mitte x = 380, Tisch bei y = 152) */
-function FrontalTower({ hill }: { hill: SkiJumpingHillProfile }) {
-  const accent = hill.accentColor;
+      {/* Flutlichtmasten links & rechts, die den Schneehang beleuchten */}
+      <g>
+        <line x1="214" y1="96" x2="226" y2="215" stroke="#475569" strokeWidth="2.4" />
+        <rect x="202" y="88" width="24" height="9" rx="2" fill="#f8fafc" opacity="0.9" />
+        <polygon points="214,97 295,280 420,280" fill="url(#floodGlow)" opacity="0.16" />
 
-  switch (hill.towerStyle) {
-    case "bergisel":
-      // Ikonischer Zaha-Hadid-Sprungturm (Innsbruck): geschwungener schlanker Turm + asymmetrisches Panorama-Kopfstück
-      return (
-        <g>
-          {/* Geschwungener Betonschaft */}
-          <path d="M 366 150 L 368 62 Q 368 38 384 30 L 394 34 Q 391 58 392 150 Z" fill="#cbd5e1" opacity="0.92" />
-          {/* Charakteristisches Zaha-Hadid-Kopfstück (Panorama-Café) */}
-          <path
-            d="M 342 36 Q 378 16 422 26 L 414 48 Q 378 42 350 48 Z"
-            fill="#e2e8f0"
-            stroke={accent}
-            strokeWidth="1.4"
-          />
-          <path d="M 352 38 Q 380 26 414 32 L 410 42 Q 380 37 356 43 Z" fill="#0ea5e9" opacity="0.65" />
-          {/* Anlaufspur frontal mittig */}
-          <path d="M 374 48 L 386 48 L 392 152 L 368 152 Z" fill="#0b1324" stroke="#64748b" strokeWidth="1" />
-        </g>
-      );
-
-    case "garmisch":
-      // Große Olympiaschanze Garmisch: futuristischer freitragender Stahl-Ausleger
-      return (
-        <g>
-          {/* Schlanke Stahl-Fachwerk-Träger links/rechts */}
-          <path d="M 362 150 L 372 24 L 388 24 L 398 150 Z" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
-          {/* Verglaste Seitenwände */}
-          <path d="M 368 42 L 374 26 L 386 26 L 392 42 Z" fill={accent} opacity="0.45" />
-          {/* Freitragende Spitze */}
-          <path d="M 365 24 Q 380 12 395 24" fill="none" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
-          <path d="M 374 34 L 386 34 L 392 152 L 368 152 Z" fill="#091122" stroke="#38bdf8" strokeWidth="1" />
-        </g>
-      );
-
-    case "holmenkollen":
-      // Oslo Holmenkollen: gigantischer geschwungener Stahlbogen über dem Anlauf
-      return (
-        <g>
-          {/* Markanter weiß-silberner Holmenkollen-Bogen */}
-          <path
-            d="M 328 155 Q 340 42 380 22 Q 420 42 432 155"
-            fill="none"
-            stroke="#e2e8f0"
-            strokeWidth="7"
-            strokeLinecap="round"
-          />
-          <path
-            d="M 340 155 Q 350 56 380 34 Q 410 56 420 155"
-            fill="none"
-            stroke={accent}
-            strokeWidth="2"
-            opacity="0.7"
-          />
-          {/* Zentraler Turm-Kopf & Spur */}
-          <rect x="366" y="24" width="28" height="22" rx="4" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.2" />
-          <path d="M 374 44 L 386 44 L 392 152 L 368 152 Z" fill="#091122" stroke="#94a3b8" strokeWidth="1" />
-        </g>
-      );
-
-    case "snow-ruyi":
-      // Zhangjiakou Snow Ruyi: ikonisches kreisförmiges Ruyi-Zepter-Ringdach
-      return (
-        <g>
-          <ellipse cx="380" cy="36" rx="46" ry="15" fill="#1e293b" stroke="#fbbf24" strokeWidth="3" />
-          <ellipse cx="380" cy="36" rx="30" ry="8" fill="#0b1324" stroke="#f59e0b" strokeWidth="1.2" />
-          <path d="M 362 50 L 398 50 L 404 152 L 356 152 Z" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.2" opacity="0.9" />
-          <path d="M 374 46 L 386 46 L 392 152 L 368 152 Z" fill="#091122" stroke="#fde68a" strokeWidth="1" />
-        </g>
-      );
-
-    case "willingen":
-      // Willingen Mühlenkopfschanze: hoher Stahlanlauf + berühmter gelb-blauer Adlerhorst-Turm
-      return (
-        <g>
-          <rect x="362" y="26" width="36" height="32" rx="5" fill="#1d4ed8" stroke="#facc15" strokeWidth="2.2" />
-          <rect x="368" y="34" width="24" height="10" rx="2" fill="#facc15" opacity="0.9" />
-          <path d="M 366 58 L 394 58 L 398 152 L 362 152 Z" fill="#1e293b" stroke="#64748b" strokeWidth="1.2" />
-          <path d="M 374 58 L 386 58 L 392 152 L 368 152 Z" fill="#091122" stroke="#facc15" strokeWidth="1" />
-        </g>
-      );
-
-    case "flying-planica":
-    case "flying-vikersund":
-      // Gigantische Skiflugschanze: sehr hoher imposanter Anlauf + breites Berg-Profil
-      return (
-        <g>
-          <path d="M 352 152 L 366 20 L 394 20 L 408 152 Z" fill="#1e293b" stroke={accent} strokeWidth="1.6" />
-          <rect x="360" y="16" width="40" height="16" rx="4" fill="#0f172a" stroke={accent} strokeWidth="1.6" />
-          <text x="380" y="27" textAnchor="middle" fill={accent} fontSize="8" fontWeight="800" fontFamily="monospace">
-            SKI FLYING
-          </text>
-          <path d="M 374 34 L 386 34 L 394 152 L 366 152 Z" fill="#070c18" stroke="#94a3b8" strokeWidth="1" />
-        </g>
-      );
-
-    case "triple-lahti":
-      // Lahti Salpausselkä: 3 berühmte Schanzentürme nebeneinander!
-      return (
-        <g>
-          {/* Linke Mittelschanze */}
-          <path d="M 272 158 L 280 74 L 292 74 L 298 158 Z" fill="#1e293b" stroke="#475569" strokeWidth="1.2" opacity="0.7" />
-          {/* Rechte Normalschanze */}
-          <path d="M 464 158 L 472 62 L 486 62 L 494 158 Z" fill="#1e293b" stroke="#475569" strokeWidth="1.2" opacity="0.75" />
-          {/* Haupt-Großschanze zentral */}
-          <rect x="364" y="26" width="32" height="22" rx="4" fill="#1e293b" stroke={accent} strokeWidth="1.5" />
-          <path d="M 366 48 L 394 48 L 400 152 L 360 152 Z" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.2" />
-          <path d="M 374 48 L 386 48 L 392 152 L 368 152 Z" fill="#091122" stroke={accent} strokeWidth="1" />
-        </g>
-      );
-
-    case "twin-lillehammer":
-    case "twin-falun":
-    case "twin-lakeplacid":
-    case "twin-predazzo":
-      // Doppelschanzen-Anlagen (Normalschanze markant daneben sichtbar!)
-      return (
-        <g>
-          {/* Begleit-Normalschanze rechts */}
-          <path
-            d="M 465 162 L 474 68 L 490 68 L 498 162 Z"
-            fill="#1e293b"
-            stroke={hill.towerStyle === "twin-falun" ? "#ef4444" : "#475569"}
-            strokeWidth="1.3"
-            opacity="0.72"
-          />
-          <rect
-            x="470"
-            y="58"
-            width="24"
-            height="12"
-            rx="2"
-            fill={hill.towerStyle === "twin-falun" ? "#991b1b" : "#334155"}
-            opacity="0.85"
-          />
-          {/* Haupt-Schanzenturm */}
-          <rect
-            x="362"
-            y="24"
-            width="36"
-            height="26"
-            rx="4"
-            fill={hill.towerStyle === "twin-falun" ? "#991b1b" : "#1e293b"}
-            stroke={accent}
-            strokeWidth="1.6"
-          />
-          <path d="M 366 50 L 394 50 L 398 152 L 362 152 Z" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.2" />
-          <path d="M 374 50 L 386 50 L 392 152 L 368 152 Z" fill="#091122" stroke={accent} strokeWidth="1" />
-        </g>
-      );
-
-    case "ruka":
-      // Ruka: verglaster arktischer Turm
-      return (
-        <g>
-          <rect x="360" y="24" width="40" height="28" rx="6" fill="#0f2933" stroke="#2dd4bf" strokeWidth="1.8" />
-          <rect x="366" y="30" width="28" height="12" rx="2" fill="#2dd4bf" opacity="0.35" />
-          <path d="M 366 52 L 394 52 L 398 152 L 362 152 Z" fill="#132535" stroke="#2dd4bf" strokeWidth="1.1" />
-          <path d="M 374 52 L 386 52 L 392 152 L 368 152 Z" fill="#07111a" stroke="#5eead4" strokeWidth="1" />
-        </g>
-      );
-
-    case "bischofshofen":
-    case "titisee":
-    case "zakopane":
-      // Naturschanzen im Berghang (niedrigerer Turm, breiter Hang-Anlauf)
-      return (
-        <g>
-          <path d="M 352 152 L 364 46 L 396 46 L 408 152 Z" fill="#1b283f" stroke="#64748b" strokeWidth="1.2" />
-          <rect x="364" y="34" width="32" height="16" rx="3" fill="#0f172a" stroke={accent} strokeWidth="1.4" />
-          <path d="M 374 50 L 386 50 L 392 152 L 368 152 Z" fill="#091122" stroke={accent} strokeWidth="1" />
-        </g>
-      );
-
-    default:
-      // Oberstdorf, Engelberg, Wisla, Sapporo, Normalschanzen
-      return (
-        <g>
-          <rect x="362" y="26" width="36" height="24" rx="5" fill="#1e293b" stroke={accent} strokeWidth="1.5" />
-          <rect x="368" y="32" width="24" height="9" rx="2" fill={accent} opacity="0.35" />
-          <path d="M 366 50 L 394 50 L 398 152 L 362 152 Z" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.2" />
-          <path d="M 374 50 L 386 50 L 392 152 L 368 152 Z" fill="#091122" stroke={accent} strokeWidth="1" />
-        </g>
-      );
-  }
+        <line x1="566" y1="96" x2="554" y2="215" stroke="#475569" strokeWidth="2.4" />
+        <rect x="554" y="88" width="24" height="9" rx="2" fill="#f8fafc" opacity="0.9" />
+        <polygon points="566,97 485,280 360,280" fill="url(#floodGlow)" opacity="0.16" />
+      </g>
+    </g>
+  );
 }
 
 /**
- * FRONTALE Schanzen-Ansicht (Blick aus dem Auslauf den Hang hinauf zum Turm)
- * angepasst an die jeweilige echte Weltcup-/WM-/Olympia-Schanze mit den 5 Windmessern
- * direkt links & rechts entlang des Aufsprunghangs!
+ * Charakteristische Turm- & Anlauf-Architektur in leicht erhöhter Frontal-Perspektive
+ * (Mitte x = 390, Schanzentisch bei y = 166)
+ */
+function SkiJumpTowerArchitecture({ hill }: { hill: SkiJumpingHillProfile }) {
+  const accent = hill.accentColor;
+
+  // Gemeinsame steile 3D-Anlaufspur (Eisspur + blaue/weiße Seitenbanden + beleuchtete Stufen)
+  const inrunTrack = (topY: number) => (
+    <g>
+      {/* Seitenbanden des Anlaufs */}
+      <polygon
+        points={`381,${topY} 399,${topY} 410,166 370,166`}
+        fill="#e2e8f0"
+        stroke="#475569"
+        strokeWidth="1.2"
+      />
+      {/* Schneefläche im Anlauf */}
+      <polygon points={`384,${topY} 396,${topY} 405,166 375,166`} fill="#f8fafc" />
+      {/* Zwei dunkle Eisspuren (Schienen) */}
+      <line x1="388" y1={topY + 2} x2="386" y2="166" stroke="#38bdf8" strokeWidth="1.3" opacity="0.85" />
+      <line x1="392" y1={topY + 2} x2="394" y2="166" stroke="#38bdf8" strokeWidth="1.3" opacity="0.85" />
+      {/* Gate-Stufen / Treppen-Balken entlang des Anlaufs */}
+      {Array.from({ length: 6 }, (_, i) => {
+        const y = topY + 12 + i * ((154 - topY) / 6);
+        const hw = 7 + i * 1.4;
+        return (
+          <line
+            key={i}
+            x1={390 - hw}
+            y1={y}
+            x2={390 + hw}
+            y2={y}
+            stroke="#94a3b8"
+            strokeWidth="0.9"
+            opacity="0.55"
+          />
+        );
+      })}
+    </g>
+  );
+
+  // Begleit-Schanzen bei Doppel-/Dreifach-Anlagen
+  const secondaryHills = () => {
+    if (hill.towerStyle === "triple-lahti") {
+      return (
+        <g opacity="0.72">
+          <path d="M 272 185 L 284 78 L 298 78 L 308 185 Z" fill="#1e293b" stroke="#64748b" strokeWidth="1.2" />
+          <path d="M 480 185 L 492 66 L 508 66 L 518 185 Z" fill="#1e293b" stroke="#64748b" strokeWidth="1.2" />
+        </g>
+      );
+    }
+    if (
+      hill.towerStyle === "twin-lillehammer" ||
+      hill.towerStyle === "twin-falun" ||
+      hill.towerStyle === "twin-lakeplacid" ||
+      hill.towerStyle === "twin-predazzo"
+    ) {
+      const col = hill.towerStyle === "twin-falun" ? "#b91c1c" : "#334155";
+      return (
+        <g opacity="0.8">
+          <path d="M 488 188 L 498 76 L 516 76 L 526 188 Z" fill="#1e293b" stroke={col} strokeWidth="1.4" />
+          <rect x="494" y="64" width="26" height="13" rx="2.5" fill={col} stroke="#cbd5e1" strokeWidth="0.9" />
+          <polygon points="503,78 511,78 518,188 496,188" fill="#cbd5e1" opacity="0.5" />
+        </g>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <g>
+      {secondaryHills()}
+
+      {/* Individuelle Schanzenturm-Architektur */}
+      {hill.towerStyle === "bergisel" ? (
+        // INNSBRUCK BERGISEL: Unverwechselbarer geschwungener Zaha-Hadid-Turm + warm beleuchtetes Panorama-Café
+        <g>
+          {/* Geschwungener Betonschaft */}
+          <path
+            d="M 365 166 L 370 58 Q 373 36 390 26 L 406 32 Q 403 58 414 166 Z"
+            fill="url(#concreteGrad)"
+            stroke="#94a3b8"
+            strokeWidth="1.3"
+          />
+          {/* Auskragendes Zaha-Hadid Panorama-Kopfstück */}
+          <path
+            d="M 342 38 Q 388 12 440 24 L 432 52 Q 388 44 348 52 Z"
+            fill="#e2e8f0"
+            stroke="#38bdf8"
+            strokeWidth="1.4"
+          />
+          {/* Warm-blau leuchtende Panorama-Glasfront */}
+          <path
+            d="M 352 40 Q 389 24 430 31 L 426 44 Q 389 38 356 46 Z"
+            fill="url(#bergiselGlass)"
+          />
+          {inrunTrack(50)}
+        </g>
+      ) : hill.towerStyle === "garmisch" ? (
+        // GARMISCH-PARTENKIRCHEN: Freitragender, beleuchteter Stahl-Ausleger (Olympiaschanze)
+        <g>
+          <path
+            d="M 360 166 L 374 20 Q 390 12 406 20 L 420 166 Z"
+            fill="#1e293b"
+            stroke="#93c5fd"
+            strokeWidth="1.8"
+          />
+          {/* Leuchtende transparente Verkleidung links/rechts */}
+          <polygon points="365,160 377,26 382,26 373,160" fill="#60a5fa" opacity="0.32" />
+          <polygon points="415,160 403,26 398,26 407,160" fill="#60a5fa" opacity="0.32" />
+          <path d="M 372 22 Q 390 10 408 22" fill="none" stroke="#f8fafc" strokeWidth="3.5" strokeLinecap="round" />
+          {inrunTrack(30)}
+        </g>
+      ) : hill.towerStyle === "holmenkollen" ? (
+        // OSLO HOLMENKOLLEN: Gigantischer schwebender weißer Stahlbogen
+        <g>
+          <path
+            d="M 326 172 Q 338 42 390 18 Q 442 42 454 172"
+            fill="none"
+            stroke="#f1f5f9"
+            strokeWidth="8.5"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 338 172 Q 348 56 390 32 Q 432 56 442 172"
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="2.2"
+            opacity="0.7"
+          />
+          <rect x="372" y="22" width="36" height="22" rx="4" fill="#1e293b" stroke="#f1f5f9" strokeWidth="1.4" />
+          {inrunTrack(42)}
+        </g>
+      ) : hill.towerStyle === "snow-ruyi" ? (
+        // ZHANGJIAKOU SNOW RUYI: Weltberühmtes goldenes Ring-Dach
+        <g>
+          <ellipse cx="390" cy="34" rx="54" ry="16" fill="#1e293b" stroke="#fbbf24" strokeWidth="3.4" />
+          <ellipse cx="390" cy="34" rx="36" ry="9" fill="#0f172a" stroke="#f59e0b" strokeWidth="1.4" />
+          <path d="M 366 48 L 414 48 L 420 166 L 360 166 Z" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.2" />
+          {inrunTrack(46)}
+        </g>
+      ) : hill.towerStyle === "willingen" ? (
+        // WILLINGEN MÜHLENKOPF: Gelb-blauer Adlerhorst-Turm
+        <g>
+          <path d="M 364 166 L 372 56 L 408 56 L 416 166 Z" fill="#1e293b" stroke="#64748b" strokeWidth="1.4" />
+          <rect x="366" y="22" width="48" height="36" rx="6" fill="#1d4ed8" stroke="#facc15" strokeWidth="2.4" />
+          <rect x="373" y="31" width="34" height="12" rx="2.5" fill="#fef08a" opacity="0.9" />
+          {inrunTrack(56)}
+        </g>
+      ) : hill.towerStyle === "flying-planica" || hill.towerStyle === "flying-vikersund" ? (
+        // SKIFLUGSCHANZEN (PLANICA / VIKERSUND): Mächtiger Berg-Anlauf + Skiflug-Krone
+        <g>
+          <path d="M 352 166 L 368 20 L 412 20 L 428 166 Z" fill="#1e293b" stroke={accent} strokeWidth="1.8" />
+          <rect x="362" y="14" width="56" height="18" rx="4" fill="#0b1324" stroke={accent} strokeWidth="1.8" />
+          <text x="390" y="26" textAnchor="middle" fill="#f8fafc" fontSize="8.5" fontWeight="800" fontFamily="monospace">
+            HS {hill.hillSize}
+          </text>
+          {inrunTrack(34)}
+        </g>
+      ) : (
+        // Oberstdorf, Bischofshofen, Engelberg, Wisla, Titisee, Zakopane, Ruka, Sapporo, Falun etc.
+        <g>
+          <path
+            d="M 362 166 L 370 46 L 410 46 L 418 166 Z"
+            fill="#1e293b"
+            stroke="#64748b"
+            strokeWidth="1.3"
+          />
+          <rect
+            x="366"
+            y="24"
+            width="48"
+            height="24"
+            rx="5"
+            fill={hill.towerStyle === "twin-falun" ? "#991b1b" : "#0f172a"}
+            stroke={accent}
+            strokeWidth="1.8"
+          />
+          <rect x="373" y="30" width="34" height="10" rx="2" fill={accent} opacity="0.45" />
+          {inrunTrack(48)}
+        </g>
+      )}
+
+      {/* MASSIVER SCHANZENTISCH + DUNKELABGESETZTER VORBAU (unverwechselbare Sprungschanzen-Kante!) */}
+      <polygon
+        points="366,166 414,166 420,174 360,174"
+        fill="#f8fafc"
+        stroke={accent}
+        strokeWidth="1.8"
+      />
+      {/* Dunkler Schatten / Stützwand direkt unter dem Schanzentisch (erzeugt echte 3D-Höhe!) */}
+      <polygon
+        points="360,174 420,174 428,196 352,196"
+        fill="url(#vorbauGrad)"
+        stroke="#334155"
+        strokeWidth="1"
+      />
+      <text
+        x="390"
+        y="188"
+        textAnchor="middle"
+        fill="#cbd5e1"
+        fontSize="8.5"
+        fontWeight="800"
+        fontFamily="monospace"
+        letterSpacing="1"
+      >
+        SCHANZENTISCH
+      </text>
+    </g>
+  );
+}
+
+/**
+ * REALISTISCHE FRONTAL-SCHANZENANSICHT (Broadcast-Perspektive aus dem Auslauf den Schneehang hinauf)
+ * mit geschwungener verschneiter Aufsprung-Schüssel, Tannenreisig-Weitenmarkierungen,
+ * Sprungrichterturm, charakteristischem Schanzenturm und 5 Windmessern links & rechts.
  */
 export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
   const jumper = data.currentJumper;
@@ -316,29 +329,58 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
   const toBeat = jumper?.toBeatMeters ?? kPoint + 6;
   const avgWind = data.windAverageMs ?? 0;
 
-  // Perspektivischer Hang: y = 152 (Tisch, halbbreite 24px) bis y = 392 (Auslauf, halbbreite 188px)
-  const SLOPE_TOP_Y = 152;
-  const SLOPE_BOT_Y = 392;
-  const TOP_HALF_W = hill.isSkiFlying ? 28 : 22;
-  const BOT_HALF_W = hill.isSkiFlying ? 205 : 178;
+  // Geschwungene Aufsprung-Schüssel: startet unter dem Vorbau (y = 196, halbbreite 38px)
+  // und öffnet sich parabolisch-bauchig bis in den breiten Stadion-Auslauf (y = 414, halbbreite 222px)
+  const TOP_Y = 196;
+  const BOT_Y = 414;
+  const TOP_HW = hill.isSkiFlying ? 44 : 38;
+  const BOT_HW = hill.isSkiFlying ? 236 : 210;
 
   const slopeAtFrac = (frac: number) => {
     const f = Math.max(0, Math.min(1, frac));
-    const y = SLOPE_TOP_Y + f * (SLOPE_BOT_Y - SLOPE_TOP_Y);
-    const halfW = TOP_HALF_W + Math.pow(f, 1.08) * (BOT_HALF_W - TOP_HALF_W);
-    return { y, leftX: 380 - halfW, rightX: 380 + halfW, halfW };
+    const y = TOP_Y + f * (BOT_Y - TOP_Y);
+    // S-förmige realistische Hangbreite (oben schmaler Flugkorridor, ab K-Punkt bauchig in den Auslauf öffnend)
+    const curve = Math.pow(f, 1.32);
+    const halfW = TOP_HW + curve * (BOT_HW - TOP_HW);
+    return { y, leftX: 390 - halfW, rightX: 390 + halfW, halfW };
   };
 
+  // Geschwungener Hangpfad aus 24 Stützpunkten für weiche, realistische Schneehang-Kurve (keine Kegelbahn!)
+  const slopePolygonPoints = (() => {
+    const leftPts: string[] = [];
+    const rightPts: string[] = [];
+    for (let i = 0; i <= 24; i++) {
+      const s = slopeAtFrac(i / 24);
+      leftPts.push(`${s.leftX.toFixed(1)},${s.y.toFixed(1)}`);
+      rightPts.unshift(`${s.rightX.toFixed(1)},${s.y.toFixed(1)}`);
+    }
+    return [...leftPts, ...rightPts].join(" ");
+  })();
+
   const meterToSlope = (meters: number) => {
-    const minM = hill.isSkiFlying ? 110 : Math.max(55, kPoint - 52);
-    const maxM = hillSize + (hill.isSkiFlying ? 22 : 16);
+    const minM = hill.isSkiFlying ? 115 : Math.max(55, kPoint - 52);
+    const maxM = hillSize + (hill.isSkiFlying ? 24 : 18);
     const frac = (meters - minM) / (maxM - minM);
-    return slopeAtFrac(Math.max(0.08, Math.min(0.95, frac)));
+    return slopeAtFrac(Math.max(0.08, Math.min(0.92, frac)));
   };
 
   const kLine = meterToSlope(kPoint);
   const hsLine = meterToSlope(hillSize);
   const tbLine = meterToSlope(toBeat);
+
+  // Dezente 10m-Schneelinien + Tannenreisig-Balken entlang der Hangränder
+  const distanceTicks = (() => {
+    const step = hill.isSkiFlying ? 20 : 10;
+    const start = Math.ceil((hill.isSkiFlying ? 140 : kPoint - 30) / step) * step;
+    const end = hillSize + step;
+    const list: number[] = [];
+    for (let m = start; m <= end; m += step) {
+      if (Math.abs(m - kPoint) > 3 && Math.abs(m - hillSize) > 3) {
+        list.push(m);
+      }
+    }
+    return list;
+  })();
 
   // Windkorridor (-2.5 bis +2.5 m/s)
   const clampWindPct = (v: number) => Math.max(2, Math.min(98, ((v + 2.5) / 5.0) * 100));
@@ -348,8 +390,6 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
   const inCorridor = avgWind >= data.windCorridorMinMs && avgWind <= data.windCorridorMaxMs;
 
   const isEstimatedSensors = data.windSensors.every((s) => s.isEstimated);
-
-  // Positionierung der 5 Windmesser abwechselnd links & rechts am Hangrand auf Höhe ihres Sektors
   const sensorSides: Array<"left" | "right"> = ["left", "right", "left", "right", "left"];
 
   return (
@@ -389,29 +429,60 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
         </div>
       </div>
 
-      {/* FRONTALE SVG-SCHANZE MIT 5 WINDMESSERN LINKS & RECHTS AM HANG */}
+      {/* REALISTISCHE VERSCHNEITE FRONTAL-SCHANZE MIT 5 WINDMESSERN */}
       <div
         style={{
-          background: "linear-gradient(180deg, #060b18 0%, #0b152a 55%, #09101f 100%)",
           border: "1px solid var(--border)",
           borderRadius: "12px",
-          padding: "0.45rem",
+          overflow: "hidden",
         }}
       >
-        <svg viewBox="0 0 760 420" width="100%" style={{ display: "block", height: "auto" }}>
+        <svg viewBox="0 0 780 450" width="100%" style={{ display: "block", height: "auto" }}>
           <defs>
-            <linearGradient id="slopeGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#1e3a5f" stopOpacity="0.92" />
-              <stop offset="55%" stopColor="#132542" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#0d1a30" stopOpacity="0.98" />
+            <linearGradient id="winterSky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#081021" />
+              <stop offset="48%" stopColor="#122341" />
+              <stop offset="100%" stopColor="#0c172b" />
+            </linearGradient>
+            <linearGradient id="snowSlope" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#8fb0d3" />
+              <stop offset="22%" stopColor="#cfe3f6" />
+              <stop offset="68%" stopColor="#e8f3fd" />
+              <stop offset="100%" stopColor="#d7e8f8" />
+            </linearGradient>
+            <linearGradient id="sideBankL" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#0d1b31" />
+              <stop offset="100%" stopColor="#264066" />
+            </linearGradient>
+            <linearGradient id="sideBankR" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#264066" />
+              <stop offset="100%" stopColor="#0d1b31" />
+            </linearGradient>
+            <linearGradient id="concreteGrad" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#94a3b8" />
+              <stop offset="50%" stopColor="#e2e8f0" />
+              <stop offset="100%" stopColor="#64748b" />
+            </linearGradient>
+            <linearGradient id="bergiselGlass" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.85" />
+              <stop offset="55%" stopColor="#fef08a" stopOpacity="0.75" />
+              <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.85" />
+            </linearGradient>
+            <linearGradient id="vorbauGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#1e293b" />
+              <stop offset="100%" stopColor="#475569" />
             </linearGradient>
             <linearGradient id="auroraGrad" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.1" />
-              <stop offset="50%" stopColor="#22c55e" stopOpacity="0.7" />
+              <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.08" />
+              <stop offset="50%" stopColor="#22c55e" stopOpacity="0.65" />
               <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.15" />
             </linearGradient>
+            <linearGradient id="floodGlow" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#e0f2fe" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#e0f2fe" stopOpacity="0" />
+            </linearGradient>
             <filter id="glowLaser" x="-20%" y="-80%" width="140%" height="260%">
-              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feGaussianBlur stdDeviation="3" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -419,15 +490,35 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
             </filter>
           </defs>
 
-          {/* 1. Individuelles Schanzen-Panorama */}
-          <HillBackdrop backdrop={hill.backdrop} />
+          {/* 1. Winterhimmel, Gebirge & Flutlicht */}
+          <HillSkyAndMountains hill={hill} />
 
-          {/* 2. Individueller Schanzenturm frontal (Bergisel, Garmisch, Holmenkollen, Planica, Snow Ruyi etc.) */}
-          <FrontalTower hill={hill} />
+          {/* 2. Geschwungene seitliche Tal- & Stadion-Böschungen (rahmt die Schneeschüssel ein) */}
+          <path
+            d={`M 0 235 Q 190 200 ${390 - TOP_HW} ${TOP_Y} L ${390 - BOT_HW} ${BOT_Y} L 0 450 Z`}
+            fill="url(#sideBankL)"
+          />
+          <path
+            d={`M 780 235 Q 590 200 ${390 + TOP_HW} ${TOP_Y} L ${390 + BOT_HW} ${BOT_Y} L 780 450 Z`}
+            fill="url(#sideBankR)"
+          />
 
-          {/* Gate- & Ampel-Anzeige oben am Anlaufturm */}
-          <g transform="translate(278, 52)">
-            <rect x="-48" y="-14" width="96" height="26" rx="7" fill="#081020" stroke="#38bdf8" strokeWidth="1.2" />
+          {/* Sprungrichterturm (Judges' Tower) am rechten Hangrand – unverwechselbares Skisprung-Merkmal! */}
+          <g transform="translate(476, 178)">
+            <rect x="4" y="18" width="22" height="36" fill="#1e293b" stroke="#64748b" strokeWidth="1" />
+            <rect x="0" y="0" width="32" height="20" rx="3" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.2" />
+            <rect x="3" y="4" width="26" height="9" rx="1.5" fill="#fef08a" opacity="0.72" />
+            <text x="16" y="46" textAnchor="middle" fill="#94a3b8" fontSize="6.5" fontWeight="700">
+              JURY
+            </text>
+          </g>
+
+          {/* 3. Individueller Schanzenturm + steiler 3D-Anlauf + Schanzentisch + Vorbau */}
+          <SkiJumpTowerArchitecture hill={hill} />
+
+          {/* Gate- & Ampel-Schild oben neben dem Anlauf */}
+          <g transform="translate(274, 52)">
+            <rect x="-48" y="-14" width="96" height="26" rx="7" fill="#081020" stroke="#38bdf8" strokeWidth="1.3" />
             <circle
               cx="-34"
               cy="-1"
@@ -447,77 +538,79 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
             </text>
           </g>
 
-          {/* 3. Perspektivischer Aufsprunghang (frontal von Tisch bis Auslauf) */}
-          <polygon
-            points={`${380 - TOP_HALF_W},${SLOPE_TOP_Y} ${380 + TOP_HALF_W},${SLOPE_TOP_Y} ${380 + BOT_HALF_W},${SLOPE_BOT_Y} ${380 - BOT_HALF_W},${SLOPE_BOT_Y}`}
-            fill="url(#slopeGrad)"
-            stroke="#3b557d"
-            strokeWidth="2.2"
-          />
+          {/* 4. DER WEISSE, GESCHWUNGENE SCHNEEHANG (AUFSPRUNG-SCHÜSSEL) */}
+          <polygon points={slopePolygonPoints} fill="url(#snowSlope)" stroke="#64748b" strokeWidth="1.8" />
 
-          {/* Zentrale Flugkorridor-Leitlinien auf dem Hang */}
-          <line x1="380" y1={SLOPE_TOP_Y} x2="380" y2={SLOPE_BOT_Y} stroke="#38bdf8" strokeOpacity="0.18" strokeDasharray="5 6" />
-          <line
-            x1={380 - TOP_HALF_W * 0.48}
-            y1={SLOPE_TOP_Y}
-            x2={380 - BOT_HALF_W * 0.48}
-            y2={SLOPE_BOT_Y}
-            stroke="#94a3b8"
-            strokeOpacity="0.12"
-          />
-          <line
-            x1={380 + TOP_HALF_W * 0.48}
-            y1={SLOPE_TOP_Y}
-            x2={380 + BOT_HALF_W * 0.48}
-            y2={SLOPE_BOT_Y}
-            stroke="#94a3b8"
-            strokeOpacity="0.12"
-          />
+          {/* Präparierte Schneespuren (Pistenraupen-Optik) */}
+          {[-0.6, -0.3, 0, 0.3, 0.6].map((offset) => (
+            <line
+              key={offset}
+              x1={390 + TOP_HW * offset}
+              y1={TOP_Y}
+              x2={390 + BOT_HW * offset}
+              y2={BOT_Y}
+              stroke="#93b4d8"
+              strokeOpacity="0.32"
+              strokeWidth="1"
+            />
+          ))}
 
-          {/* Windnetze links & rechts bei Schanzen mit Windnetz (z.B. Ruka, Titisee, Wisla, Planica) */}
+          {/* Windschutznetze links/rechts entlang des Schneehangs (wenn Schanze Windnetze hat) */}
           {hill.hasWindNets && (
-            <g stroke="#38bdf8" strokeOpacity="0.3" strokeWidth="2" strokeDasharray="3 4">
-              <line
-                x1={380 - TOP_HALF_W - 8}
-                y1={SLOPE_TOP_Y + 6}
-                x2={380 - BOT_HALF_W - 14}
-                y2={SLOPE_BOT_Y - 22}
+            <g stroke="#38bdf8" strokeOpacity="0.4" strokeWidth="2" strokeDasharray="3 4">
+              <path
+                d={`M ${390 - TOP_HW - 7} ${TOP_Y + 6} Q ${390 - TOP_HW - 58} ${(TOP_Y + BOT_Y) * 0.52} ${390 - BOT_HW - 10} ${BOT_Y - 12}`}
+                fill="none"
               />
-              <line
-                x1={380 + TOP_HALF_W + 8}
-                y1={SLOPE_TOP_Y + 6}
-                x2={380 + BOT_HALF_W + 14}
-                y2={SLOPE_BOT_Y - 22}
+              <path
+                d={`M ${390 + TOP_HW + 7} ${TOP_Y + 6} Q ${390 + TOP_HW + 58} ${(TOP_Y + BOT_Y) * 0.52} ${390 + BOT_HW + 10} ${BOT_Y - 12}`}
+                fill="none"
               />
             </g>
           )}
 
-          {/* Schanzentisch-Kante */}
-          <line
-            x1={380 - TOP_HALF_W - 5}
-            y1={SLOPE_TOP_Y}
-            x2={380 + TOP_HALF_W + 5}
-            y2={SLOPE_TOP_Y}
-            stroke={hill.accentColor}
-            strokeWidth="3.5"
-            strokeLinecap="round"
-          />
+          {/* 5. 10m-Weitenlinien + echte Tannenreisig-Randmarkierungen im Schnee */}
+          {distanceTicks.map((m) => {
+            const pt = meterToSlope(m);
+            const isPastK = m > kPoint;
+            const boughColor = isPastK ? "#dc2626" : "#2563eb";
+            return (
+              <g key={m}>
+                <line
+                  x1={pt.leftX + 3}
+                  y1={pt.y}
+                  x2={pt.rightX - 3}
+                  y2={pt.y}
+                  stroke="#64748b"
+                  strokeOpacity="0.28"
+                  strokeDasharray="4 5"
+                  strokeWidth="1"
+                />
+                {/* Tannenreisig-Balken links & rechts im Schnee */}
+                <line x1={pt.leftX + 2} y1={pt.y} x2={pt.leftX + 14} y2={pt.y} stroke={boughColor} strokeWidth="2.4" opacity="0.72" />
+                <line x1={pt.rightX - 14} y1={pt.y} x2={pt.rightX - 2} y2={pt.y} stroke={boughColor} strokeWidth="2.4" opacity="0.72" />
+                <text
+                  x={pt.leftX + 18}
+                  y={pt.y + 3}
+                  fill="#334155"
+                  fontSize="8"
+                  fontWeight="700"
+                  fontFamily="monospace"
+                >
+                  {m}
+                </text>
+              </g>
+            );
+          })}
 
-          {/* 4. Blaue K-Punkt-Querlinie */}
-          <line
-            x1={kLine.leftX}
-            y1={kLine.y}
-            x2={kLine.rightX}
-            y2={kLine.y}
-            stroke="#38bdf8"
-            strokeWidth="2.5"
-          />
-          <rect x={kLine.rightX - 58} y={kLine.y - 16} width="54" height="14" rx="4" fill="#082f49" opacity="0.9" />
+          {/* 6. Offizielle BLAUE K-Punkt-Linie auf dem Schnee */}
+          <line x1={kLine.leftX + 1} y1={kLine.y} x2={kLine.rightX - 1} y2={kLine.y} stroke="#1d4ed8" strokeWidth="3.2" />
+          <rect x={kLine.rightX - 58} y={kLine.y - 16} width="54" height="14" rx="4" fill="#1e3a8a" />
           <text
             x={kLine.rightX - 31}
             y={kLine.y - 6}
             textAnchor="middle"
-            fill="#7dd3fc"
+            fill="#e0f2fe"
             fontSize="9.5"
             fontWeight="800"
             fontFamily="monospace"
@@ -525,21 +618,14 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
             K {kPoint}m
           </text>
 
-          {/* 5. Rote HS-Querlinie */}
-          <line
-            x1={hsLine.leftX}
-            y1={hsLine.y}
-            x2={hsLine.rightX}
-            y2={hsLine.y}
-            stroke="#f87171"
-            strokeWidth="2.5"
-          />
-          <rect x={hsLine.leftX + 4} y={hsLine.y - 16} width="58" height="14" rx="4" fill="#450a0a" opacity="0.9" />
+          {/* 7. Offizielle ROTE HS-Linie auf dem Schnee */}
+          <line x1={hsLine.leftX + 1} y1={hsLine.y} x2={hsLine.rightX - 1} y2={hsLine.y} stroke="#dc2626" strokeWidth="3.2" />
+          <rect x={hsLine.leftX + 4} y={hsLine.y - 16} width="58" height="14" rx="4" fill="#991b1b" />
           <text
             x={hsLine.leftX + 33}
             y={hsLine.y - 6}
             textAnchor="middle"
-            fill="#fca5a5"
+            fill="#fee2e2"
             fontSize="9.5"
             fontWeight="800"
             fontFamily="monospace"
@@ -547,29 +633,29 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
             HS {hillSize}m
           </text>
 
-          {/* 6. Leuchtende grüne TO-BEAT-Laserlinie quer über die Schanze */}
+          {/* 8. Leuchtende GRÜNE TO-BEAT-Laserlinie quer über den Schnee */}
           <g filter="url(#glowLaser)">
             <line
               x1={tbLine.leftX + 2}
               y1={tbLine.y}
               x2={tbLine.rightX - 2}
               y2={tbLine.y}
-              stroke="#22c55e"
-              strokeWidth="4"
+              stroke="#16a34a"
+              strokeWidth="4.2"
               strokeLinecap="round"
             />
             <rect
-              x="325"
+              x="334"
               y={tbLine.y - 23}
-              width="110"
+              width="112"
               height="19"
               rx="6"
               fill="#052e16"
               stroke="#22c55e"
-              strokeWidth="1.4"
+              strokeWidth="1.5"
             />
             <text
-              x="380"
+              x="390"
               y={tbLine.y - 10}
               textAnchor="middle"
               fill="#86efac"
@@ -581,34 +667,47 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
             </text>
           </g>
 
-          {/* Spezial-Architektur Wisla: Bogenbrücke / Straße unter dem Auslauf */}
+          {/* 9. Geschwungener Stadion-Auslauf (Bande + Zuschauerrund ganz unten) */}
+          <path
+            d={`M ${390 - BOT_HW - 26} ${BOT_Y} Q 390 ${BOT_Y + 34} ${390 + BOT_HW + 26} ${BOT_Y} L ${390 + BOT_HW + 26} 450 L ${390 - BOT_HW - 26} 450 Z`}
+            fill="#0b1324"
+          />
+          <path
+            d={`M ${390 - BOT_HW - 12} ${BOT_Y} Q 390 ${BOT_Y + 26} ${390 + BOT_HW + 12} ${BOT_Y}`}
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="3.2"
+            opacity="0.7"
+          />
+
+          {/* Spezial-Architektur Wisla: Bogenbrücke quer unter dem Auslauf */}
           {hill.hasBridgeOutrun && (
             <g>
               <path
-                d={`M ${380 - BOT_HALF_W - 10} ${SLOPE_BOT_Y + 12} Q 380 ${SLOPE_BOT_Y - 12} ${380 + BOT_HALF_W + 10} ${SLOPE_BOT_Y + 12}`}
+                d={`M ${390 - BOT_HW - 8} ${BOT_Y + 14} Q 390 ${BOT_Y - 8} ${390 + BOT_HW + 8} ${BOT_Y + 14}`}
                 fill="none"
                 stroke="#f43f5e"
-                strokeWidth="3"
-                opacity="0.75"
+                strokeWidth="3.5"
+                opacity="0.88"
               />
-              <text x="380" y={SLOPE_BOT_Y + 20} textAnchor="middle" fill="#fda4af" fontSize="8.5" fontWeight="700">
+              <text x="390" y={BOT_Y + 27} textAnchor="middle" fill="#fda4af" fontSize="8.5" fontWeight="800">
                 MALINKA-BRÜCKE (AUSLAUF)
               </text>
             </g>
           )}
 
-          {/* 7. Die 5 Windmesser-Stationen links & rechts direkt auf Höhe ihres Schanzen-Sektors */}
+          {/* 10. Die 5 Windmesser-Stationen links & rechts auf Höhe ihres Hang-Sektors */}
           {data.windSensors.map((sensor, idx) => {
             const side = sensorSides[idx % sensorSides.length];
             const frac = 0.08 + idx * 0.21;
             const sl = slopeAtFrac(frac);
             const color = sensorColor(sensor.direction);
             const mag = Math.min(1, Math.abs(sensor.speedMs) / 2.2);
-            const barW = Math.max(8, Math.round(mag * 48));
+            const barW = Math.max(8, Math.round(mag * 70));
             const arrowUp = sensor.speedMs >= 0;
 
-            const boxX = side === "left" ? 18 : 576;
-            const boxW = 166;
+            const boxX = side === "left" ? 14 : 598;
+            const boxW = 168;
             const boxH = 44;
             const boxY = sl.y - boxH / 2;
             const anchorEdgeX = side === "left" ? boxX + boxW : boxX;
@@ -616,30 +715,30 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
 
             return (
               <g key={sensor.id}>
-                {/* Messlinie von der Windmesser-Box direkt an den Hang-Abschnitt */}
+                {/* Messlinie von der Windmesser-Box direkt an den Schneehang */}
                 <line
                   x1={anchorEdgeX}
                   y1={sl.y}
                   x2={slopeEdgeX}
                   y2={sl.y}
                   stroke={color}
-                  strokeOpacity="0.6"
+                  strokeOpacity="0.85"
                   strokeDasharray="4 4"
-                  strokeWidth="1.5"
+                  strokeWidth="1.6"
                 />
-                {/* Kleiner Wind-Messpunkt + Windpfeil direkt am Hangrand */}
-                <circle cx={slopeEdgeX} cy={sl.y} r="4.5" fill={color} />
+                {/* Messpunkt am Hangrand */}
+                <circle cx={slopeEdgeX} cy={sl.y} r="5" fill={color} stroke="#070b14" strokeWidth="1.4" />
 
-                {/* Wind-Vektorpfeil direkt im Hang-Flugkorridor */}
-                <g transform={`translate(${side === "left" ? slopeEdgeX + 16 : slopeEdgeX - 16}, ${sl.y})`}>
+                {/* Deutlicher Windpfeil direkt auf dem weißen Schnee im Flugkorridor */}
+                <g transform={`translate(${side === "left" ? slopeEdgeX + 20 : slopeEdgeX - 20}, ${sl.y})`}>
+                  <circle r="10" fill="#091122" fillOpacity="0.72" />
                   <text
                     x="0"
                     y="4"
                     textAnchor="middle"
                     fill={color}
-                    fontSize="14"
+                    fontSize="13"
                     fontWeight="900"
-                    opacity="0.9"
                   >
                     {sensor.direction === "calm" ? "•" : arrowUp ? "▲" : "▼"}
                   </text>
@@ -651,16 +750,14 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
                     width={boxW}
                     height={boxH}
                     rx="9"
-                    fill="#0a1324"
+                    fill="rgba(9, 17, 34, 0.94)"
                     stroke={color}
-                    strokeOpacity="0.72"
-                    strokeWidth="1.4"
+                    strokeOpacity="0.82"
+                    strokeWidth="1.5"
                   />
-                  {/* Label */}
                   <text x="10" y="15" fill="#94a3b8" fontSize="9.5" fontWeight="700">
                     W{sensor.id} · {sensor.label}
                   </text>
-                  {/* Wert rechts oben */}
                   <text
                     x={boxW - 10}
                     y="16"
@@ -674,15 +771,14 @@ export function HillWindVisualizer({ data, hill, isSimulating }: Props) {
                     {sensor.speedMs.toFixed(2)} m/s
                   </text>
 
-                  {/* Stärke-Balken + Richtung */}
-                  <rect x="10" y="25" width="76" height="8" rx="4" fill="#162238" />
-                  <rect x="10" y="25" width={barW * 1.5} height="8" rx="4" fill={color} />
+                  <rect x="10" y="25" width="72" height="8" rx="4" fill="#162238" />
+                  <rect x="10" y="25" width={barW} height="8" rx="4" fill={color} />
                   <text
                     x={boxW - 10}
                     y="33"
                     textAnchor="end"
                     fill={color}
-                    fontSize="9"
+                    fontSize="8.8"
                     fontWeight="800"
                   >
                     {sensor.direction === "headwind"

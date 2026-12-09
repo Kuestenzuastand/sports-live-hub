@@ -24,11 +24,44 @@ import {
 } from "./f1-strategy";
 
 const OPENF1_BASE = "https://api.openf1.org/v1";
-const USER_AGENT = "SportsLiveHub/1.0";
+const USER_AGENT = "SportsLiveHub/1.1";
 
 export interface OpenF1AuthConfig {
   username?: string;
   password?: string;
+}
+
+interface CacheEntry<T> {
+  data: T;
+  expiresAt: number;
+}
+
+// In-Memory-Cache + In-Flight-Deduplizierung (funktioniert sowohl lokal in workerd als auch im Live-Worker)
+const responseCache = new Map<string, CacheEntry<unknown>>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+const MAX_CACHE_ENTRIES = 120;
+
+// Sanfter Rate-Limiter (max. ~2.2 Requests/Sekunde gegen OpenF1 Free Limit von 3 Req/s)
+let nextAllowedRequestAt = 0;
+async function waitForRateLimitSlot(minSpacingMs = 420): Promise<void> {
+  const now = Date.now();
+  const waitUntil = Math.max(now, nextAllowedRequestAt);
+  nextAllowedRequestAt = waitUntil + minSpacingMs;
+  const delay = waitUntil - now;
+  if (delay > 0) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}
+
+function setCache(key: string, data: unknown, ttlSec: number): void {
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, {
+    data,
+    expiresAt: Date.now() + ttlSec * 1000,
+  });
 }
 
 let cachedBearer: { token: string; expiresAt: number } | null = null;
@@ -67,40 +100,65 @@ async function getBearerToken(auth?: OpenF1AuthConfig): Promise<string | null> {
 async function openF1Get<T>(
   pathWithQuery: string,
   auth?: OpenF1AuthConfig,
-  cacheTtlSec = 300,
+  cacheTtlSec = 1800,
 ): Promise<T> {
-  const url = `${OPENF1_BASE}${pathWithQuery}`;
-  const token = await getBearerToken(auth);
-
-  const headers: Record<string, string> = {
-    "User-Agent": USER_AGENT,
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  const cached = responseCache.get(pathWithQuery);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.data as T;
   }
 
-  // Bei 429 Too Many Requests kurz warten & einmal wiederholen
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const resp = await fetch(url, {
-      headers,
-      cf: {
-        cacheEverything: true,
-        cacheTtl: cacheTtlSec,
-      },
-    } as RequestInit);
-
-    if (resp.status === 429 && attempt < 2) {
-      await new Promise((r) => setTimeout(r, 650 * (attempt + 1)));
-      continue;
-    }
-    if (!resp.ok) {
-      throw new Error(`OpenF1 HTTP ${resp.status} für ${pathWithQuery}`);
-    }
-    return (await resp.json()) as T;
+  const pending = inFlightRequests.get(pathWithQuery);
+  if (pending) {
+    return (await pending) as T;
   }
 
-  throw new Error(`OpenF1 Rate-Limit überschritten für ${pathWithQuery}`);
+  const exec = (async (): Promise<T> => {
+    const url = `${OPENF1_BASE}${pathWithQuery}`;
+    const token = await getBearerToken(auth);
+
+    const headers: Record<string, string> = {
+      "User-Agent": USER_AGENT,
+      Accept: "application/json",
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    let lastStatus = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await waitForRateLimitSlot(token ? 180 : 420);
+
+      const resp = await fetch(url, {
+        headers,
+        cf: {
+          cacheEverything: true,
+          cacheTtl: cacheTtlSec,
+        },
+      } as RequestInit);
+
+      lastStatus = resp.status;
+      if (resp.status === 429 || resp.status >= 500) {
+        const backoffMs = 900 * Math.pow(1.8, attempt);
+        await new Promise((r) => setTimeout(r, backoffMs));
+        continue;
+      }
+      if (!resp.ok) {
+        throw new Error(`OpenF1 HTTP ${resp.status} für ${pathWithQuery}`);
+      }
+      const data = (await resp.json()) as T;
+      setCache(pathWithQuery, data, cacheTtlSec);
+      return data;
+    }
+
+    throw new Error(`OpenF1 vorübergehend ausgelastet (HTTP ${lastStatus}) – bitte kurz erneut versuchen.`);
+  })();
+
+  inFlightRequests.set(pathWithQuery, exec);
+  try {
+    return await exec;
+  } finally {
+    inFlightRequests.delete(pathWithQuery);
+  }
 }
 
 export async function fetchF1Sessions(
@@ -351,21 +409,14 @@ export async function fetchF1TelemetryCompare(params: {
 }): Promise<F1TelemetryComparePayload> {
   const { sessionKey, driverANum, driverBNum, lapANum, lapBNum, auth } = params;
 
-  const [driversRaw, lapARaw, lapBRaw] = await Promise.all([
+  // Nutze bereits gecachte Gesamt-Rundenliste statt 2 extra /laps-Anfragen!
+  const [driversRaw, allLapsRaw] = await Promise.all([
     openF1Get<Array<Record<string, unknown>>>(`/drivers?session_key=${sessionKey}`, auth, 3600),
-    openF1Get<Array<Record<string, unknown>>>(
-      `/laps?session_key=${sessionKey}&driver_number=${driverANum}&lap_number=${lapANum}`,
-      auth,
-      1800,
-    ),
-    openF1Get<Array<Record<string, unknown>>>(
-      `/laps?session_key=${sessionKey}&driver_number=${driverBNum}&lap_number=${lapBNum}`,
-      auth,
-      1800,
-    ),
+    openF1Get<Array<Record<string, unknown>>>(`/laps?session_key=${sessionKey}`, auth, 1800),
   ]);
 
   const drivers = driversRaw.map(mapDriver);
+  const allLaps = allLapsRaw.map(mapLap);
   const driverA =
     drivers.find((d) => d.driverNumber === driverANum) ??
     ({
@@ -391,16 +442,14 @@ export async function fetchF1TelemetryCompare(params: {
       headshotUrl: null,
     } satisfies F1Driver);
 
-  const lapA = lapARaw[0] ? mapLap(lapARaw[0]) : null;
-  const lapB = lapBRaw[0] ? mapLap(lapBRaw[0]) : null;
+  const lapA = allLaps.find((l) => l.driverNumber === driverANum && l.lapNumber === lapANum) ?? null;
+  const lapB = allLaps.find((l) => l.driverNumber === driverBNum && l.lapNumber === lapBNum) ?? null;
   if (!lapA || !lapB) {
     throw new Error("Ausgewählte Runde für einen der Fahrer nicht gefunden.");
   }
 
-  const [rawA, rawB] = await Promise.all([
-    fetchDriverLapCarData(sessionKey, driverANum, lapA, auth),
-    fetchDriverLapCarData(sessionKey, driverBNum, lapB, auth),
-  ]);
+  const rawA = await fetchDriverLapCarData(sessionKey, driverANum, lapA, auth);
+  const rawB = await fetchDriverLapCarData(sessionKey, driverBNum, lapB, auth);
 
   const pointsA = normalizeTelemetryLap(rawA, 220);
   const pointsB = normalizeTelemetryLap(rawB, 220);
@@ -436,14 +485,9 @@ export async function fetchF1TrackMap(params: {
 }): Promise<F1TrackMapPayload> {
   const { sessionKey, lapNumber, auth } = params;
 
-  const [sessionsRaw, driversRaw, lapsRaw] = await Promise.all([
+  const [sessionsRaw, driversRaw] = await Promise.all([
     openF1Get<Array<Record<string, unknown>>>(`/sessions?session_key=${sessionKey}`, auth, 3600),
     openF1Get<Array<Record<string, unknown>>>(`/drivers?session_key=${sessionKey}`, auth, 3600),
-    openF1Get<Array<Record<string, unknown>>>(
-      `/laps?session_key=${sessionKey}&lap_number=${Math.max(1, lapNumber)}`,
-      auth,
-      600,
-    ),
   ]);
 
   const s0 = sessionsRaw[0] ?? {};
@@ -454,29 +498,27 @@ export async function fetchF1TrackMap(params: {
     if (!driverMap.has(mapped.driverNumber)) driverMap.set(mapped.driverNumber, mapped);
   }
 
-  // Saubere Referenzrunde für die Streckenkontur wählen (mit date_start & lap_duration)
-  const validLaps = lapsRaw
-    .map(mapLap)
-    .filter((l) => l.dateStart && l.lapDuration && l.lapDuration > 45 && !l.isPitOutLap)
-    .sort((a, b) => (a.lapDuration ?? 999) - (b.lapDuration ?? 999));
+  // Streckenkontur immer über eine feste saubere Referenzrunde (z.B. Runde 5) laden & 24h cachen,
+  // damit beim Rundenwechsel NUR noch der 2.5s-Auto-Snapshot abgefragt werden muss!
+  const allSessionLapsRaw = await openF1Get<Array<Record<string, unknown>>>(
+    `/laps?session_key=${sessionKey}`,
+    auth,
+    1800,
+  );
+  const allLaps = allSessionLapsRaw.map(mapLap);
+  const lapsAtSelected = allLaps.filter((l) => l.lapNumber === Math.max(1, lapNumber));
 
-  let refLap = validLaps[0] ?? lapsRaw.map(mapLap).find((l) => l.dateStart);
+  const pickCleanLap = (list: F1LapSummary[]) =>
+    list
+      .filter((l) => l.dateStart && l.lapDuration && l.lapDuration > 45 && !l.isPitOutLap)
+      .sort((a, b) => (a.lapDuration ?? 999) - (b.lapDuration ?? 999))[0] ??
+    list.find((l) => l.dateStart);
 
-  // Falls auf Runde 1 oder letzter Runde keine komplette Referenzrunde vorhanden ist, Runde 5 als Kontur holen
-  let outlineLap = refLap;
-  if (!outlineLap?.lapDuration || !outlineLap.dateStart) {
-    const fallbackLaps = await openF1Get<Array<Record<string, unknown>>>(
-      `/laps?session_key=${sessionKey}&lap_number=5`,
-      auth,
-      1800,
-    );
-    outlineLap =
-      fallbackLaps
-        .map(mapLap)
-        .find((l) => l.dateStart && l.lapDuration && l.lapDuration > 45 && !l.isPitOutLap) ??
-      outlineLap;
-    if (!refLap) refLap = outlineLap;
-  }
+  const refLap = pickCleanLap(lapsAtSelected) ?? pickCleanLap(allLaps);
+  const outlineLap =
+    pickCleanLap(allLaps.filter((l) => l.lapNumber === 5)) ??
+    pickCleanLap(allLaps.filter((l) => l.lapNumber >= 3)) ??
+    refLap;
 
   if (!outlineLap?.dateStart || !refLap?.dateStart) {
     return {
@@ -500,18 +542,16 @@ export async function fetchF1TrackMap(params: {
   const snapStartIso = new Date(snapStartMs).toISOString();
   const snapEndIso = new Date(snapStartMs + 2800).toISOString();
 
-  const [outlineRaw, snapRaw] = await Promise.all([
-    openF1Get<RawLocationSample[]>(
-      `/location?session_key=${sessionKey}&driver_number=${outlineLap.driverNumber}&date>=${encodeURIComponent(new Date(outlineStartMs).toISOString())}&date<=${encodeURIComponent(outlineEndIso)}`,
-      auth,
-      86400,
-    ),
-    openF1Get<RawLocationSample[]>(
-      `/location?session_key=${sessionKey}&date>=${encodeURIComponent(snapStartIso)}&date<=${encodeURIComponent(snapEndIso)}`,
-      auth,
-      600,
-    ),
-  ]);
+  const outlineRaw = await openF1Get<RawLocationSample[]>(
+    `/location?session_key=${sessionKey}&driver_number=${outlineLap.driverNumber}&date>=${encodeURIComponent(new Date(outlineStartMs).toISOString())}&date<=${encodeURIComponent(outlineEndIso)}`,
+    auth,
+    86400,
+  );
+  const snapRaw = await openF1Get<RawLocationSample[]>(
+    `/location?session_key=${sessionKey}&date>=${encodeURIComponent(snapStartIso)}&date<=${encodeURIComponent(snapEndIso)}`,
+    auth,
+    1800,
+  );
 
   // Ungültige (0,0) Punkte filtern
   const cleanOutline = outlineRaw.filter((p) => p.x !== 0 || p.y !== 0);

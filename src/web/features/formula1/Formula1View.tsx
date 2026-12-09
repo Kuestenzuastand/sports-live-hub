@@ -14,9 +14,11 @@ export function Formula1View() {
   const [sessions, setSessions] = useState<F1SessionSummary[]>([]);
   const [sessionKey, setSessionKey] = useState<number>(11436); // Abu Dhabi GP 2026 Race
   const [selectedLap, setSelectedLap] = useState<number | null>(null);
+  const [sliderLap, setSliderLap] = useState<number | null>(null);
   const [overview, setOverview] = useState<F1SessionOverviewPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
   const [subTab, setSubTab] = useState<"timing" | "telemetry" | "strategy">("timing");
 
   const [driverA, setDriverA] = useState<number>(1);
@@ -46,6 +48,13 @@ export function Formula1View() {
     };
   }, [year]);
 
+  // Debounce für den Runden-Slider (damit schnelles Ziehen nicht 20 Requests auslöst)
+  useEffect(() => {
+    if (sliderLap === null) return;
+    const t = window.setTimeout(() => setSelectedLap(sliderLap), 200);
+    return () => window.clearTimeout(t);
+  }, [sliderLap]);
+
   // Session-Übersicht + Timing + Strategie laden
   useEffect(() => {
     let cancelled = false;
@@ -55,8 +64,8 @@ export function Formula1View() {
       .then((res) => {
         if (cancelled) return;
         setOverview(res);
+        setSliderLap(null);
         setLoading(false);
-        // Standard-Vergleichsfahrer auf P1 und P2 setzen, falls aktuell nicht in Session
         const nums = new Set(res.drivers.map((d) => d.driverNumber));
         if (res.timingRows.length >= 2) {
           if (!nums.has(driverA)) setDriverA(res.timingRows[0].driver.driverNumber);
@@ -72,7 +81,7 @@ export function Formula1View() {
     return () => {
       cancelled = true;
     };
-  }, [sessionKey, selectedLap]);
+  }, [sessionKey, selectedLap, reloadNonce]);
 
   // Runden-Replay-Timer (schaltet im Replay-Modus alle 3.5s eine Runde weiter)
   useEffect(() => {
@@ -143,16 +152,16 @@ export function Formula1View() {
 
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
               <span className="num" style={{ fontSize: "0.82rem", fontWeight: 700 }}>
-                Runde {overview.selectedLap} / {overview.totalLaps}
+                Runde {sliderLap ?? overview.selectedLap} / {overview.totalLaps}
               </span>
               <input
                 type="range"
                 min={1}
                 max={overview.totalLaps}
-                value={overview.selectedLap}
+                value={sliderLap ?? overview.selectedLap}
                 onChange={(e) => {
                   setReplaying(false);
-                  setSelectedLap(Number(e.target.value));
+                  setSliderLap(Number(e.target.value));
                 }}
                 style={{ width: "145px" }}
               />
@@ -194,7 +203,14 @@ export function Formula1View() {
         </button>
       </div>
 
-      {error && <div className="err-banner">OpenF1 Fehler: {error}</div>}
+      {error && (
+        <div className="err-banner" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
+          <span>OpenF1 Hinweis: {error}</span>
+          <button className="btn" onClick={() => setReloadNonce((n) => n + 1)}>
+            ↻ Erneut laden
+          </button>
+        </div>
+      )}
 
       {loading && !overview ? (
         <div className="panel muted-text">
