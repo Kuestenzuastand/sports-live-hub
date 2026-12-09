@@ -1,0 +1,17 @@
+{
+  "name": "Sports Live Hub – Telemetrie & Strategie",
+  "short_name": "Live Hub",
+  "description": "Live-Telemetrie für Skispringen (Schanze, Windmesser, Gate, To-Beat) & Formel 1 (Minisektoren, Runden-Telemetrie, Pit-Strategie).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+export type StartLightStatus = "green" | "yellow" | "red" | "idle";
+
+export interface WindSensorReading {
+  id: number;
+  label: string;
+  /** Position entlang der Schanze (0 = Tisch, 1 = Auslauf) */
+  positionPct: number;
+  /** Positiv = Aufwind (gut), Negativ = Rückenwind (schwierig) */
+  speedMs: number;
+  direction: "headwind" | "tailwind" | "calm";
+  /** True, wenn aus dem offiziellen FIS-Mittelwert abgeleitet (statt Einzelsensor) */
+  isEstimated: boolean;
+}
+
+export interface WindHistoryPoint {
+  bib: number;
+  name: string;
+  nation: string;
+  windMs: number;
+  windComp: number;
+  distanceM: number | null;
+}
+
+export interface CurrentJumperState {
+  bib: number | null;
+  name: string;
+  nation: string;
+  light: StartLightStatus;
+  gate: number | null;
+  toBeatMeters: number | null;
+  windMs: number | null;
+  windComp: number | null;
+  speedKmh: number | null;
+  currentRank: number | null;
+  lastDistM: number | null;
+  statusText: string;
+}
+
+export interface NextJumperItem {
+  bib: number;
+  name: string;
+  nation: string;
+  currentRank: number | null;
+  r1Points: number | null;
+}
+
+export interface SkiJumpingStandingRow {
+  rank: number | null;
+  prevRank: number | null;
+  bib: number;
+  name: string;
+  nation: string;
+  r1Dist: number | null;
+  r1Pts: number | null;
+  r1Rank: number | null;
+  r2Dist: number | null;
+  r2Pts: number | null;
+  speedKmh: number | null;
+  windMs: number | null;
+  windComp: number | null;
+  gate: number | null;
+  gateComp: number | null;
+  judgePts: number | null;
+  distPts: number | null;
+  totalPts: number | null;
+  diff: number | null;
+}
+
+export interface SkiJumpingLivePayload {
+  codex: string;
+  eventPlace: string;
+  eventTitle: string;
+  roundHeader: string;
+  hillSize: number;
+  kPoint: number;
+  liveVersion: number | null;
+  isLiveActive: boolean;
+  tickerMessages: string[];
+  currentJumper: CurrentJumperState | null;
+  nextJumpers: NextJumperItem[];
+  windAverageMs: number | null;
+  windCorridorMinMs: number;
+  windCorridorMaxMs: number;
+  windSensors: WindSensorReading[];
+  windHistory: WindHistoryPoint[];
+  standings: SkiJumpingStandingRow[];
+  fetchedAt: string;
+}
+
+export interface OverallWcEntry {
+  rank: number;
+  name: string;
+  nation: string;
+  points: number;
+}
+
+export interface SkiJumpingPresetEvent {
+  codex: string;
+  label: string;
+  place: string;
+  date: string;
+  hillSize: number;
+  kPoint: number;
+  status: "live" | "upcoming" | "finished";
+}
+
+export interface SkiJumpingEventsPayload {
+  presets: SkiJumpingPresetEvent[];
+  overallWc: {
+    men: OverallWcEntry[];
+    women: OverallWcEntry[];
+  };
+  calendarGeneratedUtc: string | null;
+}
