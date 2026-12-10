@@ -5,6 +5,7 @@ import type {
 import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
+  F1TeamRadioPayload,
   F1TelemetryComparePayload,
   F1TrackMapPayload,
 } from "../../shared/formula1";
@@ -63,4 +64,8 @@ export function getF1TrackMap(
   return apiFetch<F1TrackMapPayload>(
     `/api/v1/f1/session/${sessionKey}/trackmap?lap=${lap}`,
   );
+}
+
+export function getF1TeamRadio(sessionKey: number): Promise<F1TeamRadioPayload> {
+  return apiFetch<F1TeamRadioPayload>(`/api/v1/f1/session/${sessionKey}/radio`);
 }

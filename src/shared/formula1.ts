@@ -209,3 +209,19 @@ export interface F1TrackMapPayload {
   cars: F1TrackCarPosition[];
   fetchedAt: string;
 }
+
+export interface F1TeamRadioItem {
+  driverNumber: number;
+  acronym: string;
+  fullName: string;
+  teamColour: string;
+  date: string;
+  recordingUrl: string;
+  lapNumber: number | null;
+}
+
+export interface F1TeamRadioPayload {
+  sessionKey: number;
+  items: F1TeamRadioItem[];
+  fetchedAt: string;
+}

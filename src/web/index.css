@@ -519,3 +519,43 @@ input[type="range"] {
   accent-color: var(--accent);
   cursor: pointer;
 }
+
+/* Couch- / TV-Modus: Maximale Lesbarkeit neben dem Fernseher */
+.app-shell.tv-mode {
+  max-width: 100%;
+  padding: 0.55rem 0.9rem 1.5rem;
+}
+
+.app-shell.tv-mode .topbar {
+  padding: 0.45rem 0.8rem;
+  margin-bottom: 0.65rem;
+}
+
+.app-shell.tv-mode .controls-bar {
+  display: none;
+}
+
+.app-shell.tv-mode .kpi-val {
+  font-size: 1.48rem;
+}
+
+.app-shell.tv-mode .kpi-label {
+  font-size: 0.78rem;
+}
+
+.app-shell.tv-mode table.data-table {
+  font-size: 0.96rem;
+}
+
+.app-shell.tv-mode table.data-table th,
+.app-shell.tv-mode table.data-table td {
+  padding: 0.58rem 0.68rem;
+}
+
+.app-shell.tv-mode .panel-title {
+  font-size: 1.12rem;
+}
+
+.cut-line-row td {
+  border-bottom: 2.5px dashed #ef4444 !important;
+}

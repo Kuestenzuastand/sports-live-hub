@@ -2,6 +2,7 @@ import { fetchSkiJumpingEvents, fetchSkiJumpingLive } from "./sports/ski-jumping
 import {
   fetchF1SessionOverview,
   fetchF1Sessions,
+  fetchF1TeamRadio,
   fetchF1TelemetryCompare,
   fetchF1TrackMap,
 } from "./sports/formula1";
@@ -127,6 +128,13 @@ export default {
           auth: f1Auth,
         });
         return jsonResponse(payload, 200, 300);
+      }
+
+      const f1RadioMatch = pathname.match(/^\/api\/v1\/f1\/session\/(\d+)\/radio$/);
+      if (f1RadioMatch) {
+        const sessionKey = Number(f1RadioMatch[1]);
+        const payload = await fetchF1TeamRadio(sessionKey, f1Auth);
+        return jsonResponse(payload, 200, 120);
       }
 
       return jsonResponse({ error: "Unbekannter API-Endpunkt", path: pathname }, 404, 0);

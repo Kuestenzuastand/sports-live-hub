@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
 import type { F1SessionOverviewPayload, TyreCompound } from "../../../shared/formula1";
+import { GapEvolutionChart } from "./GapEvolutionChart";
 import { compoundLetter, formatLapTime } from "./TimingTower";
 
 interface Props {
   data: F1SessionOverviewPayload;
   focusDriverNumber: number;
+  compareDriverB: number;
   onSelectFocusDriver: (n: number) => void;
+  onSelectCompareDriverB: (n: number) => void;
 }
 
 const COMPOUND_COLOR: Record<TyreCompound, string> = {
@@ -17,7 +20,13 @@ const COMPOUND_COLOR: Record<TyreCompound, string> = {
   UNKNOWN: "#64748b",
 };
 
-export function StrategyPanel({ data, focusDriverNumber, onSelectFocusDriver }: Props) {
+export function StrategyPanel({
+  data,
+  focusDriverNumber,
+  compareDriverB,
+  onSelectFocusDriver,
+  onSelectCompareDriverB,
+}: Props) {
   const [customPitLoss, setCustomPitLoss] = useState<number>(data.pitLossNormalSec);
 
   const focusRow = useMemo(
@@ -362,6 +371,15 @@ export function StrategyPanel({ data, focusDriverNumber, onSelectFocusDriver }: 
           </div>
         </div>
       </div>
+
+      {/* Gap-Evolution-Kurve (Aufholjagd A vs. B) */}
+      <GapEvolutionChart
+        data={data}
+        driverA={focusDriverNumber}
+        driverB={compareDriverB}
+        onSelectDriverA={onSelectFocusDriver}
+        onSelectDriverB={onSelectCompareDriverB}
+      />
 
       {/* Reifen-Stint-Matrix aller Fahrer */}
       <div className="panel">

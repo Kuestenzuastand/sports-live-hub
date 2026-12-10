@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { F1TimingRow, F1TrackMapPayload } from "../../../shared/formula1";
 import { getF1TrackMap } from "../../lib/api";
+import type { F1DriverMarker } from "./f1Markers";
+import { computePitExitGhostOnTrack } from "./f1SecondScreenAnalytics";
 
 interface Props {
   sessionKey: number;
@@ -9,6 +11,9 @@ interface Props {
   driverA: number;
   driverB: number;
   trackStatus: string;
+  pitLossNormalSec: number;
+  pitLossVscSec: number;
+  getMarker: (driverNumber: number) => F1DriverMarker | undefined;
   onSelectDriverA: (driverNumber: number) => void;
   onSelectDriverB: (driverNumber: number) => void;
 }
@@ -20,6 +25,9 @@ export function TrackMap({
   driverA,
   driverB,
   trackStatus,
+  pitLossNormalSec,
+  pitLossVscSec,
+  getMarker,
   onSelectDriverA,
   onSelectDriverB,
 }: Props) {
@@ -27,6 +35,7 @@ export function TrackMap({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [showAllLabels, setShowAllLabels] = useState<boolean>(true);
+  const [ghostMode, setGhostMode] = useState<"normal" | "vsc" | "off">("normal");
 
   useEffect(() => {
     let cancelled = false;
@@ -86,6 +95,28 @@ export function TrackMap({
     };
   }, [mapData]);
 
+  // Pit-Exit-Ghost für Fahrer A berechnen (Wo kommt Fahrer A nach einem Boxenstopp raus?)
+  const pitGhost = useMemo(() => {
+    if (ghostMode === "off" || !mapData || mapData.outline.length < 6) return null;
+    const carA = enrichedCars.find((c) => c.driverNumber === driverA);
+    const rowA = timingRows.find((r) => r.driver.driverNumber === driverA);
+    if (!carA || !rowA) return null;
+    const avgLapSec = rowA.bestLapDuration ?? rowA.lastLapDuration ?? 90;
+    const lossSec = ghostMode === "vsc" ? pitLossVscSec : pitLossNormalSec;
+    const pt = computePitExitGhostOnTrack(mapData.outline, { x: carA.x, y: carA.y }, avgLapSec, lossSec);
+    if (!pt) return null;
+    return {
+      point: pt,
+      acronym: rowA.driver.acronym,
+      rejoinPos:
+        ghostMode === "vsc"
+          ? rowA.strategy.predictedRejoinPosVsc
+          : rowA.strategy.predictedRejoinPosNormal,
+      cleanAir: ghostMode === "vsc" ? rowA.strategy.cleanAirVsc : rowA.strategy.cleanAirNormal,
+      lossSec,
+    };
+  }, [ghostMode, mapData, enrichedCars, timingRows, driverA, pitLossNormalSec, pitLossVscSec]);
+
   return (
     <div className="panel">
       <div className="panel-header">
@@ -93,12 +124,34 @@ export function TrackMap({
           <h3 className="panel-title">
             🗺️ Live Trackmap – {mapData?.circuitName ?? "Circuit"}
             <span className="pill blue num">Runde {selectedLap}</span>
+            {pitGhost && (
+              <span className={`pill ${pitGhost.cleanAir ? "green" : "yellow"}`}>
+                👻 {pitGhost.acronym} Pit-Exit → P{pitGhost.rejoinPos ?? "?"} (
+                {pitGhost.cleanAir ? "Clean Air" : "Traffic"})
+              </span>
+            )}
           </h3>
           <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
             {enrichedCars.length} Fahrzeuge auf der Strecke · Klick = Fahrer A · Shift+Klick = Fahrer B
           </div>
         </div>
-        <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={`btn ${ghostMode !== "off" ? "active-live" : ""}`}
+            style={{ fontSize: "0.74rem", padding: "0.24rem 0.55rem" }}
+            onClick={() =>
+              setGhostMode((m) => (m === "normal" ? "vsc" : m === "vsc" ? "off" : "normal"))
+            }
+            title="Pit-Exit-Ghost umschalten (Normal / VSC / Aus)"
+          >
+            👻 Ghost:{" "}
+            {ghostMode === "normal"
+              ? `Normal (-${pitLossNormalSec}s)`
+              : ghostMode === "vsc"
+                ? `VSC (-${pitLossVscSec}s)`
+                : "Aus"}
+          </button>
           <span
             className={`pill ${
               trackStatus === "GREEN"
@@ -198,12 +251,60 @@ export function TrackMap({
               </g>
             )}
 
+            {/* Pit-Exit-Ghost auf der Strecke */}
+            {pitGhost && (
+              <g transform={`translate(${pitGhost.point.x}, ${pitGhost.point.y})`}>
+                <title>
+                  Pit-Exit-Ghost für {pitGhost.acronym} (-{pitGhost.lossSec}s): Rejoin P
+                  {pitGhost.rejoinPos ?? "?"} ({pitGhost.cleanAir ? "Clean Air" : "Traffic!"})
+                </title>
+                <circle
+                  r="12"
+                  fill={pitGhost.cleanAir ? "rgba(34, 197, 94, 0.22)" : "rgba(250, 204, 21, 0.24)"}
+                  stroke={pitGhost.cleanAir ? "#22c55e" : "#facc15"}
+                  strokeWidth="2"
+                  strokeDasharray="3 2.5"
+                />
+                <circle
+                  r="4.5"
+                  fill={pitGhost.cleanAir ? "#86efac" : "#fde047"}
+                  stroke="#070b14"
+                  strokeWidth="1.2"
+                />
+                <g transform="translate(10, 12)">
+                  <rect
+                    x="-2"
+                    y="-9"
+                    width="64"
+                    height="13"
+                    rx="3.5"
+                    fill="#07131e"
+                    stroke={pitGhost.cleanAir ? "#22c55e" : "#facc15"}
+                    strokeWidth="1"
+                  />
+                  <text
+                    x="1"
+                    y="1"
+                    fill={pitGhost.cleanAir ? "#86efac" : "#fde047"}
+                    fontSize="8"
+                    fontWeight="800"
+                    fontFamily="monospace"
+                  >
+                    PIT P{pitGhost.rejoinPos ?? "?"} {pitGhost.acronym}
+                  </text>
+                </g>
+              </g>
+            )}
+
             {/* Alle 22 Fahrer auf ihrer echten Streckenposition */}
             {enrichedCars.map((car) => {
               const isA = car.driverNumber === driverA;
               const isB = car.driverNumber === driverB;
+              const mk = getMarker(car.driverNumber);
+              const isMarked = Boolean(mk?.isFavorite || mk?.color);
               const isTop3 = car.position !== null && car.position <= 3;
-              const showLabel = showAllLabels || isA || isB || isTop3;
+              const showLabel = showAllLabels || isA || isB || isMarked || isTop3;
+              const customStroke = mk?.color ?? (mk?.isFavorite ? "#facc15" : null);
 
               return (
                 <g
@@ -217,15 +318,15 @@ export function TrackMap({
                 >
                   <title>
                     {car.position ? `P${car.position} ` : ""}
-                    {car.acronym} (#{car.driverNumber}) – Klick = A, Shift+Klick = B
+                    {car.acronym} (#{car.driverNumber}){mk?.label ? ` [${mk.label}]` : ""} – Klick = A, Shift+Klick = B
                   </title>
 
-                  {/* Halo für Fahrer A (Cyan) & Fahrer B (Orange) */}
-                  {(isA || isB) && (
+                  {/* Halo für Fahrer A (Cyan), Fahrer B (Orange) oder markierte Fahrer */}
+                  {(isA || isB || isMarked) && (
                     <circle
-                      r="11"
+                      r={isA || isB ? 11 : 9.5}
                       fill="none"
-                      stroke={isA ? "#38bdf8" : "#fb923c"}
+                      stroke={customStroke ?? (isA ? "#38bdf8" : "#fb923c")}
                       strokeWidth="2.4"
                       opacity="0.95"
                     />
@@ -233,7 +334,7 @@ export function TrackMap({
 
                   {/* Auto-Punkt in Teamfarbe */}
                   <circle
-                    r={isA || isB ? 6.5 : 5}
+                    r={isA || isB || isMarked ? 6.5 : 5}
                     fill={car.teamColour}
                     stroke="#070b14"
                     strokeWidth="1.6"
@@ -244,13 +345,13 @@ export function TrackMap({
                       <rect
                         x="-2"
                         y="-9"
-                        width={car.position ? 44 : 29}
+                        width={car.position ? (mk?.isFavorite ? 52 : 44) : 34}
                         height="13"
                         rx="3.5"
                         fill={isA ? "#082f49" : isB ? "#431407" : "#090f1e"}
-                        stroke={isA ? "#38bdf8" : isB ? "#fb923c" : car.teamColour}
-                        strokeWidth="0.9"
-                        opacity="0.92"
+                        stroke={customStroke ?? (isA ? "#38bdf8" : isB ? "#fb923c" : car.teamColour)}
+                        strokeWidth={isMarked ? "1.3" : "0.9"}
+                        opacity="0.94"
                       />
                       <text
                         x="1"
@@ -260,6 +361,7 @@ export function TrackMap({
                         fontWeight="800"
                         fontFamily="monospace"
                       >
+                        {mk?.isFavorite ? "★" : ""}
                         {car.position ? `${car.position}.` : ""}
                         {car.acronym}
                       </text>

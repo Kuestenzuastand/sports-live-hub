@@ -545,7 +545,7 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
   );
   const nextJumpers = startlist
     .filter((item) => !jumpedBibs.has(item.bib) && item.bib !== currentJumper?.bib)
-    .slice(0, 4);
+    .slice(0, 60);
 
   const tickerMessages = msgHtml
     ? [stripTags(msgHtml)].filter(Boolean)

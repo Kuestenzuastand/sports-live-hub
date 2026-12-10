@@ -6,6 +6,8 @@ import {
   computeWindFairnessAndMovers,
   hillMeterValue,
 } from "./analytics";
+import { InrunWindTrendChart } from "./InrunWindTrendChart";
+import { NationsTeamPanel } from "./NationsTeamPanel";
 
 interface Props {
   hill: SkiJumpingHillProfile;
@@ -14,6 +16,8 @@ interface Props {
   currentGate: number | null;
   compareBibA: number | null;
   compareBibB: number | null;
+  selectedNations: string[];
+  onToggleNation: (nat: string) => void;
   onSelectCompareA: (bib: number) => void;
   onSelectCompareB: (bib: number) => void;
 }
@@ -82,6 +86,8 @@ export function SkiJumpingTacticsPanel({
   currentGate,
   compareBibA,
   compareBibB,
+  selectedNations,
+  onToggleNation,
   onSelectCompareA,
   onSelectCompareB,
 }: Props) {
@@ -367,6 +373,17 @@ export function SkiJumpingTacticsPanel({
           </div>
         )}
       </div>
+
+      {/* 4. Anlaufspur- & Wind-Trend über den Durchgang */}
+      <InrunWindTrendChart rows={rows} />
+
+      {/* 5. Nationen-Check & Virtuelle Team-/Super-Team-Wertung */}
+      <NationsTeamPanel
+        rows={rows}
+        hillSize={hill.hillSize}
+        selectedNations={selectedNations}
+        onToggleNation={onToggleNation}
+      />
     </div>
   );
 }

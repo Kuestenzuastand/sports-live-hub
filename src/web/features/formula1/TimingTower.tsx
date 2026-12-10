@@ -1,9 +1,17 @@
+import { useMemo } from "react";
 import type { F1TimingRow, MiniSectorColor, TyreCompound } from "../../../shared/formula1";
+import { MarkerControls } from "../ski-jumping/MarkerPopover";
+import type { F1DriverMarker } from "./f1Markers";
+import { computeDrsStatusMap } from "./f1SecondScreenAnalytics";
 
 interface Props {
   rows: F1TimingRow[];
   driverA: number;
   driverB: number;
+  isQualifying?: boolean;
+  getMarker: (driverNumber: number) => F1DriverMarker | undefined;
+  onToggleFavorite: (driverNumber: number) => void;
+  onSetCustomColor: (driverNumber: number, color: string | null, label?: string) => void;
   onSelectDriverA: (driverNumber: number) => void;
   onSelectDriverB: (driverNumber: number) => void;
 }
@@ -45,19 +53,39 @@ export function TimingTower({
   rows,
   driverA,
   driverB,
+  isQualifying = false,
+  getMarker,
+  onToggleFavorite,
+  onSetCustomColor,
   onSelectDriverA,
   onSelectDriverB,
 }: Props) {
+  const drsMap = useMemo(() => computeDrsStatusMap(rows), [rows]);
+  const drsTrainCount = useMemo(() => {
+    const leaders = new Set<string>();
+    for (const s of drsMap.values()) {
+      if (s.trainLength >= 3 && s.trainLeaderAcronym) leaders.add(s.trainLeaderAcronym);
+    }
+    return leaders.size;
+  }, [drsMap]);
+
   return (
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">🏁 Live Timing Tower &amp; Minisektoren</h3>
+          <h3 className="panel-title">
+            🏁 Live Timing Tower &amp; Minisektoren
+            {isQualifying && <span className="pill red">QUALIFYING · Q1/Q2 CUT-LINES</span>}
+            {!isQualifying && drsTrainCount > 0 && (
+              <span className="pill green">🚆 {drsTrainCount} DRS-Zug aktiv</span>
+            )}
+          </h3>
           <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.15rem" }}>
-            <span style={{ color: "#c084fc" }}>■</span> Lila = Session-Best ·{" "}
-            <span style={{ color: "#22c55e" }}>■</span> Grün = Pers. Best ·{" "}
-            <span style={{ color: "#facc15" }}>■</span> Gelb = Langsamer ·{" "}
-            <span style={{ color: "#38bdf8" }}>■</span> Boxengasse · Klick auf <strong>A / B</strong> für Telemetrie-Vergleich
+            <strong>☆/●</strong> Favorit &amp; Wunschfarbe ·{" "}
+            <span style={{ color: "#c084fc" }}>■</span> Lila = Best ·{" "}
+            <span style={{ color: "#22c55e" }}>■</span> Grün = PB ·{" "}
+            <span style={{ color: "#facc15" }}>■</span> Gelb ·{" "}
+            <span style={{ color: "#38bdf8" }}>■</span> Pit · <strong>A/B</strong> Telemetrie
           </div>
         </div>
       </div>
@@ -66,12 +94,13 @@ export function TimingTower({
         <table className="data-table">
           <thead>
             <tr>
+              <th className="center">Marker</th>
               <th className="center">A/B</th>
               <th className="right">Pos</th>
               <th>Fahrer</th>
               <th className="center">Reifen</th>
               <th className="right">Gap</th>
-              <th className="right">Int</th>
+              <th className="right">Int / DRS</th>
               <th className="right">Letzte</th>
               <th className="right">Beste</th>
               <th>Sektor 1 (Mini)</th>
@@ -86,9 +115,42 @@ export function TimingTower({
             {rows.map((r) => {
               const isA = r.driver.driverNumber === driverA;
               const isB = r.driver.driverNumber === driverB;
-              const rowCls = isA ? "row-selected-a" : isB ? "row-selected-b" : "";
+              const mk = getMarker(r.driver.driverNumber);
+              const drs = drsMap.get(r.driver.driverNumber);
+              const isQualiCutRow = isQualifying && (r.position === 10 || r.position === 15);
+              const rowCls = [
+                isA ? "row-selected-a" : isB ? "row-selected-b" : "",
+                isQualiCutRow ? "cut-line-row" : "",
+              ]
+                .filter(Boolean)
+                .join(" ");
+              const borderLeft = mk?.color
+                ? `4px solid ${mk.color}`
+                : mk?.isFavorite
+                  ? "4px solid #facc15"
+                  : undefined;
+              const customBg = mk?.color
+                ? `${mk.color}1e`
+                : mk?.isFavorite
+                  ? "rgba(250, 204, 21, 0.1)"
+                  : undefined;
+
               return (
-                <tr key={r.driver.driverNumber} className={rowCls}>
+                <tr
+                  key={r.driver.driverNumber}
+                  className={rowCls}
+                  style={{ borderLeft, background: customBg }}
+                >
+                  <td className="center">
+                    <MarkerControls
+                      name={`${r.driver.acronym} (${r.driver.fullName})`}
+                      marker={mk}
+                      onToggleFavorite={() => onToggleFavorite(r.driver.driverNumber)}
+                      onSetCustomColor={(_n, col, lbl) =>
+                        onSetCustomColor(r.driver.driverNumber, col, lbl)
+                      }
+                    />
+                  </td>
                   <td className="center">
                     <div style={{ display: "inline-flex", gap: "3px" }}>
                       <button
@@ -121,6 +183,24 @@ export function TimingTower({
                   </td>
                   <td className="right num">
                     <strong>{r.position}</strong>
+                    {isQualifying && r.position > 15 && (
+                      <span
+                        className="pill red"
+                        style={{ marginLeft: "4px", padding: "0 0.28rem", fontSize: "0.62rem" }}
+                        title="Q1 Ausscheidungszone"
+                      >
+                        OUT
+                      </span>
+                    )}
+                    {isQualifying && r.position > 10 && r.position <= 15 && (
+                      <span
+                        className="pill yellow"
+                        style={{ marginLeft: "4px", padding: "0 0.28rem", fontSize: "0.62rem" }}
+                        title="Q2 Ausscheidungszone"
+                      >
+                        Q2
+                      </span>
+                    )}
                   </td>
                   <td>
                     <span className="team-bar" style={{ background: r.driver.teamColour }} />
@@ -128,6 +208,21 @@ export function TimingTower({
                     <span className="muted-text" style={{ fontSize: "0.75rem" }}>
                       #{r.driver.driverNumber}
                     </span>
+                    {mk?.label && (
+                      <span
+                        style={{
+                          marginLeft: "5px",
+                          fontSize: "0.65rem",
+                          fontWeight: 800,
+                          padding: "0.04rem 0.34rem",
+                          borderRadius: "4px",
+                          background: mk.color ?? "#facc15",
+                          color: "#090d16",
+                        }}
+                      >
+                        {mk.label}
+                      </span>
+                    )}
                     {r.inPit && (
                       <span className="pill blue" style={{ marginLeft: "0.35rem", padding: "0.05rem 0.38rem" }}>
                         PIT
@@ -146,7 +241,24 @@ export function TimingTower({
                     </span>
                   </td>
                   <td className="right num">{r.gapToLeaderText}</td>
-                  <td className="right num muted-text">{r.intervalText}</td>
+                  <td className="right num">
+                    <span className={drs?.inDrs ? "" : "muted-text"} style={{ color: drs?.inDrs ? "#86efac" : undefined }}>
+                      {r.intervalText}
+                    </span>
+                    {!isQualifying && drs?.inDrs && (
+                      <span
+                        className="pill green"
+                        style={{ marginLeft: "4px", padding: "0.02rem 0.34rem", fontSize: "0.64rem" }}
+                        title={
+                          drs.trainLength >= 3
+                            ? `Teil eines ${drs.trainLength}-Auto-DRS-Zugs hinter ${drs.trainLeaderAcronym}`
+                            : "Im DRS-Fenster (<= 1,0s)"
+                        }
+                      >
+                        {drs.trainLength >= 3 ? `DRS·${drs.trainLength}` : "DRS"}
+                      </span>
+                    )}
+                  </td>
                   <td className="right num">{formatLapTime(r.lastLapDuration)}</td>
                   <td className="right num muted-text">{formatLapTime(r.bestLapDuration)}</td>
                   <td>

@@ -1,30 +1,56 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
 } from "../../../shared/formula1";
 import { LiveStatusBar, type LiveDataMode } from "../../components/LiveStatusBar";
 import { getF1SessionOverview, getF1Sessions } from "../../lib/api";
-import { TimingTower } from "./TimingTower";
-import { TelemetryCompare } from "./TelemetryCompare";
+import {
+  playAlertTone,
+  useTvDelayBuffer,
+  type AlertNotice,
+} from "../../lib/secondScreen";
+import { useF1DriverMarkers } from "./f1Markers";
+import { isQualifyingSession } from "./f1SecondScreenAnalytics";
 import { StrategyPanel } from "./StrategyPanel";
+import { TeamRadioPanel } from "./TeamRadioPanel";
+import { TelemetryCompare } from "./TelemetryCompare";
+import { TimingTower } from "./TimingTower";
 import { TrackMap } from "./TrackMap";
 
-export function Formula1View() {
+interface Props {
+  tvDelaySec: number;
+  onChangeTvDelaySec: (sec: number) => void;
+  audioAlertsEnabled: boolean;
+  onToggleAudioAlerts: () => void;
+  tvMode: boolean;
+}
+
+export function Formula1View({
+  tvDelaySec,
+  onChangeTvDelaySec,
+  audioAlertsEnabled,
+  onToggleAudioAlerts,
+  tvMode,
+}: Props) {
   const [year, setYear] = useState<number>(2026);
   const [sessions, setSessions] = useState<F1SessionSummary[]>([]);
   const [sessionKey, setSessionKey] = useState<number>(11436); // Abu Dhabi GP 2026 Race
   const [selectedLap, setSelectedLap] = useState<number | null>(null);
   const [sliderLap, setSliderLap] = useState<number | null>(null);
-  const [overview, setOverview] = useState<F1SessionOverviewPayload | null>(null);
+  const [rawOverview, setRawOverview] = useState<F1SessionOverviewPayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
-  const [subTab, setSubTab] = useState<"timing" | "telemetry" | "strategy">("timing");
+  const [subTab, setSubTab] = useState<"timing" | "telemetry" | "strategy" | "radio">("timing");
 
   const [driverA, setDriverA] = useState<number>(1);
   const [driverB, setDriverB] = useState<number>(4);
   const [isFetching, setIsFetching] = useState<boolean>(false);
+  const [activeAlert, setActiveAlert] = useState<AlertNotice | null>(null);
+
+  const { markers, getMarker, toggleFavorite, setCustomColor, clearAllMarkers } =
+    useF1DriverMarkers();
 
   // Sessions eines Jahres laden
   useEffect(() => {
@@ -48,7 +74,7 @@ export function Formula1View() {
     };
   }, [year]);
 
-  // Debounce für den Runden-Slider (damit schnelles Ziehen nicht 20 Requests auslöst)
+  // Debounce für den Runden-Slider
   useEffect(() => {
     if (sliderLap === null) return;
     const t = window.setTimeout(() => setSelectedLap(sliderLap), 200);
@@ -60,7 +86,7 @@ export function Formula1View() {
     setError(null);
     try {
       const res = await getF1SessionOverview(sessionKey, selectedLap);
-      setOverview(res);
+      setRawOverview(res);
       setSliderLap(null);
       const nums = new Set(res.drivers.map((d) => d.driverNumber));
       if (res.timingRows.length >= 2) {
@@ -80,11 +106,10 @@ export function Formula1View() {
     loadOverview();
   }, [loadOverview, reloadNonce]);
 
-  // Automatischer 5-Sekunden-Live-Abruf, wenn eine F1-Session tatsächlich gerade läuft
   const f1LiveMode: LiveDataMode = useMemo(() => {
-    if (overview?.isLiveSession) return overview.liveAuthConfigured ? "live" : "standby";
+    if (rawOverview?.isLiveSession) return rawOverview.liveAuthConfigured ? "live" : "standby";
     return "archive";
-  }, [overview]);
+  }, [rawOverview]);
 
   const f1PollSec = f1LiveMode === "live" ? 5 : null;
 
@@ -96,13 +121,85 @@ export function Formula1View() {
     return () => window.clearInterval(id);
   }, [f1PollSec, loadOverview]);
 
+  // TV-Delay Spoiler-Schutz-Puffer für Live-Sessions
+  const {
+    displayedData: overview,
+    pendingSnapshots,
+    isHoldingForDelay,
+  } = useTvDelayBuffer(
+    rawOverview,
+    tvDelaySec,
+    f1LiveMode === "live",
+    `f1-${sessionKey}-${selectedLap ?? "latest"}`,
+  );
+
+  // Audio-Alerts bei Safety Car / VSC / Red Flag oder Boxenstopp eines markierten Fahrers
+  const prevTrackStatusRef = useRef<string | null>(null);
+  const prevPitsByMarkedRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    if (!overview) return;
+    const prevStatus = prevTrackStatusRef.current;
+    if (
+      prevStatus &&
+      prevStatus !== overview.trackStatus &&
+      (overview.trackStatus === "SC" ||
+        overview.trackStatus === "VSC" ||
+        overview.trackStatus === "RED")
+    ) {
+      if (audioAlertsEnabled) playAlertTone("safety");
+      setActiveAlert({
+        id: `status-${overview.trackStatus}-${Date.now()}`,
+        kind: "safety",
+        title:
+          overview.trackStatus === "RED"
+            ? "ROTE FLAGGE!"
+            : overview.trackStatus === "SC"
+              ? "SAFETY CAR ausgelöst!"
+              : "VIRTUAL SAFETY CAR (VSC)!",
+        detail: `Runde ${overview.selectedLap} · Pit-Fenster prüfen!`,
+        createdAt: Date.now(),
+      });
+    }
+    prevTrackStatusRef.current = overview.trackStatus;
+
+    // Boxenstopp eines markierten Fahrers erkennen
+    for (const row of overview.timingRows) {
+      const mk = getMarker(row.driver.driverNumber);
+      if (!mk?.isFavorite && !mk?.color) continue;
+      const prevCount = prevPitsByMarkedRef.current.get(row.driver.driverNumber);
+      if (prevCount !== undefined && row.pitCount > prevCount) {
+        if (audioAlertsEnabled) playAlertTone("pit");
+        setActiveAlert({
+          id: `pit-${row.driver.driverNumber}-${row.pitCount}`,
+          kind: "pit",
+          title: `Boxenstopp: ${row.driver.acronym} (${row.driver.fullName})`,
+          detail: `Stopp #${row.pitCount} · neuer Reifen: ${row.strategy.currentCompound}`,
+          createdAt: Date.now(),
+        });
+      }
+      prevPitsByMarkedRef.current.set(row.driver.driverNumber, row.pitCount);
+    }
+  }, [overview, audioAlertsEnabled, getMarker]);
+
+  const pinnedMarkedRows = useMemo(() => {
+    if (!overview) return [];
+    return overview.timingRows
+      .map((row) => ({ row, marker: getMarker(row.driver.driverNumber) }))
+      .filter((x) => Boolean(x.marker?.isFavorite || x.marker?.color));
+  }, [overview, getMarker]);
+
+  const isQualifying = overview
+    ? isQualifyingSession(overview.session.sessionName, overview.session.sessionType)
+    : false;
+
   const sessionDateLabel = overview?.session.dateStart
     ? new Date(overview.session.dateStart).toLocaleDateString("de-DE")
     : "";
 
   return (
     <div>
-      {/* Klare Live-Daten-Statusleiste */}
+      {/* Klare Live-Daten-Statusleiste inkl. TV-Delay Spoiler-Schutz & Audio-Alerts */}
       <LiveStatusBar
         mode={f1LiveMode}
         isFetching={isFetching}
@@ -123,7 +220,99 @@ export function Formula1View() {
                 : "Historische Session-Daten"
         }
         onRefresh={loadOverview}
+        tvDelaySec={tvDelaySec}
+        onChangeTvDelaySec={onChangeTvDelaySec}
+        pendingSnapshots={pendingSnapshots}
+        isHoldingForDelay={isHoldingForDelay}
+        audioAlertsEnabled={audioAlertsEnabled}
+        onToggleAudioAlerts={onToggleAudioAlerts}
+        activeAlert={activeAlert}
+        onDismissAlert={() => setActiveAlert(null)}
       />
+
+      {/* Gepinnte Favoriten & Farb-Marker-Leiste (Formel 1) */}
+      {pinnedMarkedRows.length > 0 && (
+        <div
+          className="panel"
+          style={{
+            marginBottom: "0.85rem",
+            padding: "0.68rem 0.9rem",
+            borderColor: "rgba(250, 204, 21, 0.35)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              marginBottom: "0.45rem",
+              gap: "0.5rem",
+            }}
+          >
+            <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#fde047" }}>
+              ★ Deine markierten Fahrer ({pinnedMarkedRows.length})
+            </span>
+            {!tvMode && (
+              <button
+                className="btn"
+                style={{ fontSize: "0.7rem", padding: "0.18rem 0.5rem" }}
+                onClick={clearAllMarkers}
+                title={`Alle ${Object.keys(markers).length} gespeicherten F1-Marker löschen`}
+              >
+                Alle F1-Marker zurücksetzen
+              </button>
+            )}
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+            {pinnedMarkedRows.map(({ row, marker }) => {
+              const accent = marker?.color ?? "#facc15";
+              return (
+                <div
+                  key={row.driver.driverNumber}
+                  onClick={() => setDriverA(row.driver.driverNumber)}
+                  title="Klick: Als Fahrer A fokussieren"
+                  style={{
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.55rem",
+                    padding: "0.38rem 0.65rem",
+                    background: `${accent}1a`,
+                    border: `1px solid ${accent}88`,
+                    borderLeft: `4px solid ${accent}`,
+                    borderRadius: "8px",
+                    fontSize: "0.8rem",
+                  }}
+                >
+                  <strong className="num">P{row.position}</strong>
+                  <span>
+                    {marker?.isFavorite && <span style={{ color: "#fde047", marginRight: "3px" }}>★</span>}
+                    <strong className="num">{row.driver.acronym}</strong>
+                  </span>
+                  {marker?.label && (
+                    <span
+                      style={{
+                        fontSize: "0.66rem",
+                        fontWeight: 800,
+                        padding: "0.05rem 0.36rem",
+                        borderRadius: "4px",
+                        background: accent,
+                        color: "#090d16",
+                      }}
+                    >
+                      {marker.label}
+                    </span>
+                  )}
+                  <span className="num muted-text">
+                    {row.gapToLeaderText} · {row.strategy.currentCompound[0]} ({row.strategy.tyreAgeLaps}L) · Pit→P
+                    {row.strategy.predictedRejoinPosNormal ?? "?"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Steuerleiste: Saison, Session & Runden-Auswahl */}
       <div className="controls-bar">
@@ -186,19 +375,25 @@ export function Formula1View() {
           className={`sub-tab ${subTab === "timing" ? "active" : ""}`}
           onClick={() => setSubTab("timing")}
         >
-          🏁 Timing, Trackmap &amp; Minisektoren
+          🏁 Timing, Trackmap &amp; Ghost
         </button>
         <button
           className={`sub-tab ${subTab === "telemetry" ? "active" : ""}`}
           onClick={() => setSubTab("telemetry")}
         >
-          📈 Runden-Telemetrie &amp; Zoom (2 Fahrer)
+          📈 Runden-Telemetrie &amp; Zoom
         </button>
         <button
           className={`sub-tab ${subTab === "strategy" ? "active" : ""}`}
           onClick={() => setSubTab("strategy")}
         >
-          🧠 Strategie, Pit-Window, Reifen &amp; Wetter
+          🧠 Strategie, Aufholjagd &amp; Wetter
+        </button>
+        <button
+          className={`sub-tab ${subTab === "radio" ? "active" : ""}`}
+          onClick={() => setSubTab("radio")}
+        >
+          📻 Boxenfunk (Team Radio)
         </button>
       </div>
 
@@ -226,6 +421,9 @@ export function Formula1View() {
                 driverA={driverA}
                 driverB={driverB}
                 trackStatus={overview.trackStatus}
+                pitLossNormalSec={overview.pitLossNormalSec}
+                pitLossVscSec={overview.pitLossVscSec}
+                getMarker={getMarker}
                 onSelectDriverA={setDriverA}
                 onSelectDriverB={setDriverB}
               />
@@ -233,6 +431,10 @@ export function Formula1View() {
                 rows={overview.timingRows}
                 driverA={driverA}
                 driverB={driverB}
+                isQualifying={isQualifying}
+                getMarker={getMarker}
+                onToggleFavorite={toggleFavorite}
+                onSetCustomColor={setCustomColor}
                 onSelectDriverA={(n) => setDriverA(n)}
                 onSelectDriverB={(n) => setDriverB(n)}
               />
@@ -256,7 +458,18 @@ export function Formula1View() {
             <StrategyPanel
               data={overview}
               focusDriverNumber={driverA}
+              compareDriverB={driverB}
               onSelectFocusDriver={setDriverA}
+              onSelectCompareDriverB={setDriverB}
+            />
+          )}
+
+          {subTab === "radio" && (
+            <TeamRadioPanel
+              sessionKey={overview.session.sessionKey}
+              driverA={driverA}
+              driverB={driverB}
+              getMarker={getMarker}
             />
           )}
         </>

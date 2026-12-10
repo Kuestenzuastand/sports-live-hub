@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SKI_JUMPING_HILLS,
   matchHillProfile,
@@ -9,12 +9,31 @@ import type {
 } from "../../../shared/ski-jumping";
 import { LiveStatusBar, type LiveDataMode } from "../../components/LiveStatusBar";
 import { getSkiJumpingEvents, getSkiJumpingLive } from "../../lib/api";
-import { computeLiveWcProjection, hillMeterValue } from "./analytics";
+import {
+  playAlertTone,
+  useTvDelayBuffer,
+  type AlertNotice,
+} from "../../lib/secondScreen";
+import {
+  computeFavoriteQueue,
+  computeLiveWcProjection,
+  computeTop30FinalCut,
+  hillMeterValue,
+} from "./analytics";
 import { FourHillsKoPanel } from "./FourHillsKoPanel";
 import { HillWindVisualizer } from "./HillWindVisualizer";
+import { InrunWindTrendChart } from "./InrunWindTrendChart";
 import { MarkerControls } from "./MarkerPopover";
 import { useJumperMarkers } from "./markers";
 import { SkiJumpingTacticsPanel } from "./SkiJumpingTacticsPanel";
+
+interface Props {
+  tvDelaySec: number;
+  onChangeTvDelaySec: (sec: number) => void;
+  audioAlertsEnabled: boolean;
+  onToggleAudioAlerts: () => void;
+  tvMode: boolean;
+}
 
 function fmtNum(v: number | null, digits = 1, plus = false): string {
   if (v === null || !Number.isFinite(v)) return "—";
@@ -34,20 +53,28 @@ function formatCountdown(targetIso: string | null, nowMs: number): string {
   return `${h}Std ${String(m).padStart(2, "0")}Min ${String(s).padStart(2, "0")}s`;
 }
 
-export function SkiJumpingView() {
+export function SkiJumpingView({
+  tvDelaySec,
+  onChangeTvDelaySec,
+  audioAlertsEnabled,
+  onToggleAudioAlerts,
+  tvMode,
+}: Props) {
   const [eventsMeta, setEventsMeta] = useState<SkiJumpingEventsPayload | null>(null);
   const [codex, setCodex] = useState<string>("0017");
-  const [data, setData] = useState<SkiJumpingLivePayload | null>(null);
+  const [rawData, setRawData] = useState<SkiJumpingLivePayload | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isFetching, setIsFetching] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [favNations, setFavNations] = useState<string[]>(["AUT", "GER"]);
+  const [filterOnlyFavNations, setFilterOnlyFavNations] = useState<boolean>(false);
   const [subTab, setSubTab] = useState<"live" | "tactics" | "ko" | "gwc">("live");
   const [hillOverrideId, setHillOverrideId] = useState<string>("auto");
   const [compareBibA, setCompareBibA] = useState<number | null>(null);
   const [compareBibB, setCompareBibB] = useState<number | null>(null);
   const [gwcGender, setGwcGender] = useState<"m" | "l">("m");
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [activeAlert, setActiveAlert] = useState<AlertNotice | null>(null);
 
   const { markers, getMarker, toggleFavorite, setCustomColor, clearAllMarkers } = useJumperMarkers();
 
@@ -81,15 +108,15 @@ export function SkiJumpingView() {
   useEffect(() => {
     if (selectedPreset?.gender === "l") setGwcGender("l");
     else if (selectedPreset?.gender === "m") setGwcGender("m");
-    else if (data?.eventTitle.toLowerCase().includes("women")) setGwcGender("l");
-  }, [selectedPreset?.gender, data?.eventTitle]);
+    else if (rawData?.eventTitle.toLowerCase().includes("women")) setGwcGender("l");
+  }, [selectedPreset?.gender, rawData?.eventTitle]);
 
   const loadLive = useCallback(async () => {
     setIsFetching(true);
     setError(null);
     try {
       const payload = await getSkiJumpingLive(codex);
-      setData(payload);
+      setRawData(payload);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -104,11 +131,11 @@ export function SkiJumpingView() {
   }, [loadLive]);
 
   const liveMode: LiveDataMode = useMemo(() => {
-    if (data?.isLiveActive) return "live";
+    if (rawData?.isLiveActive) return "live";
     if (selectedPreset?.status === "upcoming") return "standby";
-    if (data && data.standings.length === 0) return "standby";
+    if (rawData && rawData.standings.length === 0) return "standby";
     return "archive";
-  }, [data, selectedPreset]);
+  }, [rawData, selectedPreset]);
 
   const pollIntervalSec = liveMode === "live" ? 3 : liveMode === "standby" ? 15 : null;
 
@@ -119,6 +146,78 @@ export function SkiJumpingView() {
     }, pollIntervalSec * 1000);
     return () => window.clearInterval(id);
   }, [pollIntervalSec, loadLive]);
+
+  // TV-Delay Spoiler-Schutz-Puffer für Live-Springen
+  const {
+    displayedData: data,
+    pendingSnapshots,
+    isHoldingForDelay,
+  } = useTvDelayBuffer(rawData, tvDelaySec, liveMode === "live", `sj-${codex}`);
+
+  // Favoriten-Warteschlange ("Dein Favorit in X Springern (~Y Min.)")
+  const favoriteQueue = useMemo(() => {
+    if (!data) return [];
+    return computeFavoriteQueue(data, (name) => {
+      const mk = getMarker(name);
+      return Boolean(mk?.isFavorite || mk?.color);
+    });
+  }, [data, getMarker]);
+
+  // Audio-Alert wenn ein markierter Springer <= 2 Plätze vor dem Start steht
+  const alertedFavKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    alertedFavKeysRef.current.clear();
+  }, [codex]);
+
+  useEffect(() => {
+    if (!data?.isLiveActive) return;
+    const soon = favoriteQueue.find((f) => f.jumpersAhead <= 2);
+    if (!soon) return;
+    const key = `${codex}-${soon.bib}-${soon.jumpersAhead === 0 ? "now" : "soon"}`;
+    if (alertedFavKeysRef.current.has(key)) return;
+    alertedFavKeysRef.current.add(key);
+    if (audioAlertsEnabled) playAlertTone("favorite");
+    setActiveAlert({
+      id: key,
+      kind: "favorite",
+      title:
+        soon.jumpersAhead === 0
+          ? `${soon.name} (${soon.nation}) ist JETZT am Balken!`
+          : `${soon.name} (${soon.nation}) in ${soon.jumpersAhead} Springer${soon.jumpersAhead === 1 ? "" : "n"} dran!`,
+      detail: `Startnummer #${soon.bib}`,
+      createdAt: Date.now(),
+    });
+  }, [data?.isLiveActive, favoriteQueue, codex, audioAlertsEnabled]);
+
+  // Top-30-Final-Cut-Linie & mathematisch sichere "Q"-Qualifikanten (1. Durchgang)
+  const top30Cut = useMemo(
+    () =>
+      computeTop30FinalCut(
+        data?.standings ?? [],
+        (data?.standings.length ?? 0) + (data?.nextJumpers.length ?? 0),
+        Boolean(data?.isLiveActive),
+      ),
+    [data],
+  );
+
+  // Dynamische Nationen-Liste nach Anzahl der Starter im aktuellen Event
+  const availableNations = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of data?.standings ?? []) {
+      if (!r.nation) continue;
+      counts.set(r.nation, (counts.get(r.nation) ?? 0) + 1);
+    }
+    const sorted = [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([nat]) => nat);
+    return sorted.length > 0 ? sorted.slice(0, 10) : ["AUT", "GER", "SLO", "NOR", "JPN", "POL"];
+  }, [data?.standings]);
+
+  const displayedStandings = useMemo(() => {
+    const list = data?.standings ?? [];
+    if (!filterOnlyFavNations || favNations.length === 0) return list;
+    return list.filter((r) => favNations.includes(r.nation));
+  }, [data?.standings, filterOnlyFavNations, favNations]);
 
   const activeHill = useMemo(() => {
     if (hillOverrideId !== "auto") {
@@ -170,7 +269,7 @@ export function SkiJumpingView() {
 
   return (
     <div>
-      {/* 1. Klare Live-Daten-Statusleiste */}
+      {/* 1. Klare Live-Daten-Statusleiste inkl. TV-Delay Spoiler-Schutz & Audio-Alerts */}
       <LiveStatusBar
         mode={liveMode}
         isFetching={isFetching}
@@ -187,6 +286,14 @@ export function SkiJumpingView() {
                 : "Abgeschlossener Wettkampf"
         }
         onRefresh={loadLive}
+        tvDelaySec={tvDelaySec}
+        onChangeTvDelaySec={onChangeTvDelaySec}
+        pendingSnapshots={pendingSnapshots}
+        isHoldingForDelay={isHoldingForDelay}
+        audioAlertsEnabled={audioAlertsEnabled}
+        onToggleAudioAlerts={onToggleAudioAlerts}
+        activeAlert={activeAlert}
+        onDismissAlert={() => setActiveAlert(null)}
       />
 
       {/* 2. Automatischer Countdown zum nächsten Saison-Springen (aus deinem Kalender-Repo) */}
@@ -243,8 +350,8 @@ export function SkiJumpingView() {
         </div>
       )}
 
-      {/* 3. Gepinnte Favoriten & Farb-Marker-Leiste (immer sichtbar, sobald Springer markiert sind) */}
-      {pinnedMarkedRows.length > 0 && (
+      {/* 3. Gepinnte Favoriten, Farb-Marker & Warteschlangen-Countdown */}
+      {(pinnedMarkedRows.length > 0 || favoriteQueue.length > 0) && (
         <div
           className="panel"
           style={{
@@ -260,65 +367,96 @@ export function SkiJumpingView() {
               alignItems: "center",
               marginBottom: "0.5rem",
               gap: "0.5rem",
+              flexWrap: "wrap",
             }}
           >
             <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#fde047" }}>
-              ★ Deine markierten Springer ({pinnedMarkedRows.length} im aktuellen Feld)
+              ★ Deine markierten Springer ({pinnedMarkedRows.length} gewertet
+              {favoriteQueue.length > 0 ? ` · ${favoriteQueue.length} in Warteschlange` : ""})
             </span>
-            <button
-              className="btn"
-              style={{ fontSize: "0.7rem", padding: "0.18rem 0.5rem" }}
-              onClick={clearAllMarkers}
-              title={`Alle ${totalMarkedCount} gespeicherten Marker löschen`}
-            >
-              Alle Marker zurücksetzen
-            </button>
+            {!tvMode && (
+              <button
+                className="btn"
+                style={{ fontSize: "0.7rem", padding: "0.18rem 0.5rem" }}
+                onClick={clearAllMarkers}
+                title={`Alle ${totalMarkedCount} gespeicherten Marker löschen`}
+              >
+                Alle Marker zurücksetzen
+              </button>
+            )}
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-            {pinnedMarkedRows.map(({ row, marker }) => {
-              const accent = marker?.color ?? "#facc15";
-              return (
-                <div
-                  key={row.bib}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "0.55rem",
-                    padding: "0.38rem 0.65rem",
-                    background: `${accent}1a`,
-                    border: `1px solid ${accent}88`,
-                    borderLeft: `4px solid ${accent}`,
-                    borderRadius: "8px",
-                    fontSize: "0.8rem",
-                  }}
+
+          {favoriteQueue.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginBottom: pinnedMarkedRows.length > 0 ? "0.55rem" : 0 }}>
+              {favoriteQueue.map((fq) => (
+                <span
+                  key={`fq-${fq.bib}-${fq.name}`}
+                  className={`pill ${fq.jumpersAhead === 0 ? "green" : fq.jumpersAhead <= 2 ? "yellow" : "blue"}`}
+                  style={{ fontSize: "0.76rem", padding: "0.24rem 0.6rem" }}
                 >
-                  <strong className="num">P{row.rank ?? "—"}</strong>
-                  <span>
-                    {marker?.isFavorite && <span style={{ color: "#fde047", marginRight: "3px" }}>★</span>}
-                    <strong>{row.name}</strong>{" "}
-                    <span className="muted-text num">({row.nation})</span>
-                  </span>
-                  {marker?.label && (
-                    <span
-                      style={{
-                        fontSize: "0.68rem",
-                        fontWeight: 700,
-                        padding: "0.06rem 0.38rem",
-                        borderRadius: "4px",
-                        background: accent,
-                        color: "#090d16",
-                      }}
-                    >
-                      {marker.label}
+                  {fq.jumpersAhead === 0
+                    ? `🟢 AM BALKEN: ${fq.name} (${fq.nation})`
+                    : fq.jumpersAhead === 1
+                      ? `🔥 ALS NÄCHSTES: ${fq.name} (${fq.nation})`
+                      : `⏳ ${fq.name} (${fq.nation}) in ${fq.jumpersAhead} Springern (~${fq.estMinutes} Min.)`}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {pinnedMarkedRows.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+              {pinnedMarkedRows.map(({ row, marker }) => {
+                const accent = marker?.color ?? "#facc15";
+                const queueHit = favoriteQueue.find((q) => q.bib === row.bib);
+                return (
+                  <div
+                    key={row.bib}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "0.55rem",
+                      padding: "0.38rem 0.65rem",
+                      background: `${accent}1a`,
+                      border: `1px solid ${accent}88`,
+                      borderLeft: `4px solid ${accent}`,
+                      borderRadius: "8px",
+                      fontSize: "0.8rem",
+                    }}
+                  >
+                    <strong className="num">P{row.rank ?? "—"}</strong>
+                    <span>
+                      {marker?.isFavorite && <span style={{ color: "#fde047", marginRight: "3px" }}>★</span>}
+                      <strong>{row.name}</strong>{" "}
+                      <span className="muted-text num">({row.nation})</span>
                     </span>
-                  )}
-                  <span className="num muted-text">
-                    {row.r2Dist ?? row.r1Dist ?? "—"}m · {row.totalPts?.toFixed(1) ?? "—"} Pkt
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+                    {marker?.label && (
+                      <span
+                        style={{
+                          fontSize: "0.68rem",
+                          fontWeight: 700,
+                          padding: "0.06rem 0.38rem",
+                          borderRadius: "4px",
+                          background: accent,
+                          color: "#090d16",
+                        }}
+                      >
+                        {marker.label}
+                      </span>
+                    )}
+                    <span className="num muted-text">
+                      {row.r2Dist ?? row.r1Dist ?? "—"}m · {row.totalPts?.toFixed(1) ?? "—"} Pkt
+                    </span>
+                    {queueHit && queueHit.jumpersAhead > 0 && (
+                      <span className="pill blue num" style={{ fontSize: "0.66rem", padding: "0.04rem 0.36rem" }}>
+                        in {queueHit.jumpersAhead} (~{queueHit.estMinutes}m)
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -528,6 +666,8 @@ export function SkiJumpingView() {
               currentGate={data.currentJumper?.gate ?? data.standings[0]?.gate ?? null}
               compareBibA={compareBibA}
               compareBibB={compareBibB}
+              selectedNations={favNations}
+              onToggleNation={toggleNation}
               onSelectCompareA={setCompareBibA}
               onSelectCompareB={setCompareBibB}
             />
@@ -665,7 +805,7 @@ export function SkiJumpingView() {
                     </div>
                     {data.nextJumpers.length > 0 ? (
                       <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-                        {data.nextJumpers.map((nj, i) => {
+                        {data.nextJumpers.slice(0, 5).map((nj, i) => {
                           const mk = getMarker(nj.name);
                           const accent = mk?.color ?? (mk?.isFavorite ? "#facc15" : undefined);
                           return (
@@ -706,23 +846,36 @@ export function SkiJumpingView() {
                 </div>
               </div>
 
-              {/* Rangliste mit Favoriten-Stern, freiem Farb-Marker & A/B-Vergleich */}
-              <div className="panel">
+              {/* Rangliste mit Favoriten-Stern, freiem Farb-Marker, Top-30-Cut-Line & Nationen-Filter */}
+              <div className="panel" style={{ marginBottom: "1rem" }}>
                 <div className="panel-header">
                   <div>
                     <h3 className="panel-title">
-                      📊 Sprung-Telemetrie &amp; Rangliste ({data.standings.length} Athleten)
+                      📊 Sprung-Telemetrie &amp; Rangliste ({displayedStandings.length}
+                      {filterOnlyFavNations ? ` von ${data.standings.length}` : ""} Athleten)
+                      {top30Cut.active && (
+                        <span className="pill green">
+                          ✂️ Top-30 Finale-Cut{top30Cut.cutPoints !== null ? `: ${top30Cut.cutPoints.toFixed(1)} Pkt` : ""}
+                        </span>
+                      )}
                     </h3>
                     <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.12rem" }}>
-                      <strong>☆</strong> Favorit · <strong>●</strong> Freie Marker-Farbe wählen ·{" "}
-                      <strong>A/B</strong> Direktvergleich im Taktik-Tab
+                      <strong>☆</strong> Favorit · <strong>●</strong> Freie Marker-Farbe ·{" "}
+                      <strong>A/B</strong> Direktvergleich
+                      {top30Cut.active && " · Grünes Q = rechnerisch sicher im 2. Durchgang"}
                     </div>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
-                    <span className="muted-text" style={{ fontSize: "0.76rem" }}>
-                      Nationen:
-                    </span>
-                    {["AUT", "GER", "SLO", "NOR", "JPN", "POL"].map((nat) => (
+                    <button
+                      type="button"
+                      className={`btn ${filterOnlyFavNations ? "primary" : ""}`}
+                      style={{ padding: "0.22rem 0.55rem", fontSize: "0.73rem" }}
+                      onClick={() => setFilterOnlyFavNations((v) => !v)}
+                      title="Zwischen Hervorheben und Filtern auf gewählte Nationen umschalten"
+                    >
+                      {filterOnlyFavNations ? "🔍 Nur gewählte Nationen" : "🎨 Nationen hervorheben"}
+                    </button>
+                    {availableNations.map((nat) => (
                       <button
                         key={nat}
                         className={`btn ${favNations.includes(nat) ? "active-live" : ""}`}
@@ -757,11 +910,13 @@ export function SkiJumpingView() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.standings.map((r) => {
+                      {displayedStandings.map((r) => {
                         const mk = getMarker(r.name);
                         const isFavNat = favNations.includes(r.nation);
                         const isA = r.bib === compareBibA;
                         const isB = r.bib === compareBibB;
+                        const isLockedQ = top30Cut.active && top30Cut.lockedBibs.has(r.bib);
+                        const isCutLineRow = top30Cut.active && r.rank === 30;
                         const windCol =
                           r.windMs === null
                             ? "var(--muted)"
@@ -787,6 +942,7 @@ export function SkiJumpingView() {
                         return (
                           <tr
                             key={`${r.bib}-${r.name}`}
+                            className={isCutLineRow ? "cut-line-row" : undefined}
                             style={{ background: rowBg, borderLeft }}
                           >
                             <td className="center">
@@ -835,6 +991,15 @@ export function SkiJumpingView() {
                             </td>
                             <td className="right num">
                               <strong>{r.rank ?? "—"}</strong>
+                              {isLockedQ && (
+                                <span
+                                  className="pill green"
+                                  style={{ marginLeft: "4px", padding: "0 0.28rem", fontSize: "0.62rem" }}
+                                  title="Mathematisch sicher im 2. Durchgang (Top 30)"
+                                >
+                                  Q
+                                </span>
+                              )}
                             </td>
                             <td className="right num muted-text">{r.bib}</td>
                             <td>
@@ -874,10 +1039,12 @@ export function SkiJumpingView() {
                           </tr>
                         );
                       })}
-                      {data.standings.length === 0 && (
+                      {displayedStandings.length === 0 && (
                         <tr>
                           <td colSpan={15} className="center muted-text" style={{ padding: "1.4rem" }}>
-                            Für dieses Springen liegen noch keine Live-Sprungdaten vor – die App prüft automatisch alle 15 Sekunden auf den Start.
+                            {data.standings.length > 0 && filterOnlyFavNations
+                              ? "Keine Athleten für die gewählten Nationen im Feld – deaktiviere den Filter oder wähle weitere Nationen."
+                              : "Für dieses Springen liegen noch keine Live-Sprungdaten vor – die App prüft automatisch alle 15 Sekunden auf den Start."}
                           </td>
                         </tr>
                       )}
@@ -885,6 +1052,9 @@ export function SkiJumpingView() {
                   </table>
                 </div>
               </div>
+
+              {/* Anlaufspur- & Wind-Trend-Diagramm direkt unter der Rangliste */}
+              {!tvMode && <InrunWindTrendChart rows={data.standings} />}
             </>
           )}
         </>

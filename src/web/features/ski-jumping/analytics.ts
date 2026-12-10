@@ -1,5 +1,6 @@
 import type {
   OverallWcEntry,
+  SkiJumpingLivePayload,
   SkiJumpingStandingRow,
 } from "../../../shared/ski-jumping";
 
@@ -313,4 +314,231 @@ export function buildFourHillsKoBoard(rows: SkiJumpingStandingRow[], hillSize: n
   }));
 
   return { duels, luckyLosers, meterValue };
+}
+
+export interface FavoriteQueueEntry {
+  bib: number;
+  name: string;
+  nation: string;
+  /** 0 = aktuell am Balken, 1 = als Nächstes, 2+ = in X Springern */
+  jumpersAhead: number;
+  estMinutes: number;
+}
+
+/**
+ * Ermittelt für markierte/favorisierte Springer, wie viele Starter noch vor ihnen dran sind
+ * und schätzt die Wartezeit (~50 Sek. pro Springer).
+ */
+export function computeFavoriteQueue(
+  data: SkiJumpingLivePayload,
+  isMarked: (name: string) => boolean,
+): FavoriteQueueEntry[] {
+  const result: FavoriteQueueEntry[] = [];
+  const seen = new Set<string>();
+
+  if (data.currentJumper && data.isLiveActive && isMarked(data.currentJumper.name)) {
+    const key = normalizeAthleteKey(data.currentJumper.name);
+    seen.add(key);
+    result.push({
+      bib: data.currentJumper.bib ?? 0,
+      name: data.currentJumper.name,
+      nation: data.currentJumper.nation,
+      jumpersAhead: 0,
+      estMinutes: 0,
+    });
+  }
+
+  // nextJumpers enthält die geordnete Startreihenfolge der kommenden Springer
+  data.nextJumpers.forEach((nj, idx) => {
+    const key = normalizeAthleteKey(nj.name);
+    if (seen.has(key) || !isMarked(nj.name)) return;
+    seen.add(key);
+    const ahead = idx + 1;
+    result.push({
+      bib: nj.bib,
+      name: nj.name,
+      nation: nj.nation,
+      jumpersAhead: ahead,
+      estMinutes: Math.max(1, Math.round(ahead * 0.85)),
+    });
+  });
+
+  return result.sort((a, b) => a.jumpersAhead - b.jumpersAhead);
+}
+
+export interface Top30CutInfo {
+  active: boolean;
+  cutRank: number;
+  cutPoints: number | null;
+  remainingToJump: number;
+  lockedBibs: Set<number>;
+}
+
+/**
+ * Berechnet für den 1. Durchgang (oder Quali) die Top-30-Final-Cut-Linie
+ * sowie welche Springer rechnerisch schon sicher im 2. Durchgang ("Q") sind.
+ */
+export function computeTop30FinalCut(
+  rows: SkiJumpingStandingRow[],
+  startlistCount: number,
+  isLiveActive: boolean,
+): Top30CutInfo {
+  const cutRank = 30;
+  const hasRound2 = rows.some((r) => r.r2Dist !== null);
+  const totalField = Math.max(startlistCount, rows.length);
+  const active = !hasRound2 && totalField > 30;
+
+  const ranked = rows
+    .filter((r) => r.rank !== null && r.totalPts !== null)
+    .sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
+
+  const remainingToJump = isLiveActive ? Math.max(0, totalField - ranked.length) : 0;
+  const cutRow = ranked.find((r) => (r.rank ?? 999) >= cutRank) ?? null;
+  const cutPoints = cutRow?.totalPts ?? null;
+
+  const lockedBibs = new Set<number>();
+  if (active) {
+    for (const r of ranked) {
+      if (r.rank !== null && r.rank + remainingToJump <= cutRank) {
+        lockedBibs.add(r.bib);
+      }
+    }
+  }
+
+  return {
+    active,
+    cutRank,
+    cutPoints,
+    remainingToJump,
+    lockedBibs,
+  };
+}
+
+export interface InrunWindPoint {
+  bib: number;
+  name: string;
+  nation: string;
+  speedKmh: number | null;
+  windMs: number | null;
+  distM: number | null;
+}
+
+export interface InrunWindTrendResult {
+  points: InrunWindPoint[];
+  speedDeltaKmh: number | null;
+  windDeltaMs: number | null;
+  speedSummary: string;
+  windSummary: string;
+}
+
+/**
+ * Analysiert den Verlauf von Anlaufgeschwindigkeit & Wind über die Startreihenfolge,
+ * um sofort zu erkennen, ob die Spur langsamer wird oder der Wind dreht.
+ */
+export function computeInrunWindTrend(rows: SkiJumpingStandingRow[]): InrunWindTrendResult {
+  const ordered = [...rows]
+    .filter((r) => r.speedKmh !== null || r.windMs !== null)
+    .sort((a, b) => a.bib - b.bib)
+    .slice(-28);
+
+  const points: InrunWindPoint[] = ordered.map((r) => ({
+    bib: r.bib,
+    name: r.name,
+    nation: r.nation,
+    speedKmh: r.speedKmh,
+    windMs: r.windMs,
+    distM: r.r2Dist ?? r.r1Dist,
+  }));
+
+  const speeds = points.map((p) => p.speedKmh).filter((v): v is number => v !== null);
+  const winds = points.map((p) => p.windMs).filter((v): v is number => v !== null);
+
+  let speedDeltaKmh: number | null = null;
+  let speedSummary = "Zu wenig Daten";
+  if (speeds.length >= 6) {
+    const mid = Math.floor(speeds.length / 2);
+    const avg1 = speeds.slice(0, mid).reduce((s, v) => s + v, 0) / mid;
+    const avg2 = speeds.slice(mid).reduce((s, v) => s + v, 0) / (speeds.length - mid);
+    speedDeltaKmh = Number((avg2 - avg1).toFixed(2));
+    if (speedDeltaKmh <= -0.25) speedSummary = `Spur wird langsamer (${speedDeltaKmh} km/h)`;
+    else if (speedDeltaKmh >= 0.25) speedSummary = `Spur wird schneller (+${speedDeltaKmh} km/h)`;
+    else speedSummary = "Anlaufspur stabil";
+  }
+
+  let windDeltaMs: number | null = null;
+  let windSummary = "Zu wenig Daten";
+  if (winds.length >= 6) {
+    const mid = Math.floor(winds.length / 2);
+    const avg1 = winds.slice(0, mid).reduce((s, v) => s + v, 0) / mid;
+    const avg2 = winds.slice(mid).reduce((s, v) => s + v, 0) / (winds.length - mid);
+    windDeltaMs = Number((avg2 - avg1).toFixed(2));
+    if (windDeltaMs >= 0.2) windSummary = `Aufwind nimmt zu (+${windDeltaMs} m/s)`;
+    else if (windDeltaMs <= -0.2) windSummary = `Rückenwind nimmt zu (${windDeltaMs} m/s)`;
+    else windSummary = "Windbedingungen konstant";
+  }
+
+  return { points, speedDeltaKmh, windDeltaMs, speedSummary, windSummary };
+}
+
+export interface NationTeamRow {
+  nation: string;
+  athletes: SkiJumpingStandingRow[];
+  top4Points: number;
+  top2Points: number;
+  avgPoints: number;
+  bestRank: number | null;
+  gapMetersTop4: number;
+}
+
+/**
+ * Aggregiert Nationen- & Team-/Super-Team-Zwischenstände aus dem aktuellen Feld.
+ */
+export function computeNationsTeamStandings(
+  rows: SkiJumpingStandingRow[],
+  hillSize: number,
+): NationTeamRow[] {
+  const meterVal = hillMeterValue(hillSize);
+  const grouped = new Map<string, SkiJumpingStandingRow[]>();
+
+  for (const r of rows) {
+    if (!r.nation) continue;
+    const list = grouped.get(r.nation) ?? [];
+    list.push(r);
+    grouped.set(r.nation, list);
+  }
+
+  const raw: Omit<NationTeamRow, "gapMetersTop4">[] = [];
+  for (const [nation, list] of grouped.entries()) {
+    const sorted = [...list].sort((a, b) => (b.totalPts ?? 0) - (a.totalPts ?? 0));
+    const scored = sorted.filter((x) => x.totalPts !== null);
+    const top4Points = Number(
+      scored
+        .slice(0, 4)
+        .reduce((s, x) => s + (x.totalPts ?? 0), 0)
+        .toFixed(1),
+    );
+    const top2Points = Number(
+      scored
+        .slice(0, 2)
+        .reduce((s, x) => s + (x.totalPts ?? 0), 0)
+        .toFixed(1),
+    );
+    const avgPoints =
+      scored.length > 0
+        ? Number((scored.reduce((s, x) => s + (x.totalPts ?? 0), 0) / scored.length).toFixed(1))
+        : 0;
+    const bestRank = sorted.reduce<number | null>(
+      (best, r) => (r.rank !== null && (best === null || r.rank < best) ? r.rank : best),
+      null,
+    );
+    raw.push({ nation, athletes: sorted, top4Points, top2Points, avgPoints, bestRank });
+  }
+
+  raw.sort((a, b) => b.top4Points - a.top4Points || b.top2Points - a.top2Points);
+  const leaderPts = raw[0]?.top4Points ?? 0;
+
+  return raw.map((item) => ({
+    ...item,
+    gapMetersTop4: Number(((leaderPts - item.top4Points) / meterVal).toFixed(1)),
+  }));
 }

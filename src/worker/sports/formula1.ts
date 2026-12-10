@@ -6,6 +6,8 @@ import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
   F1Stint,
+  F1TeamRadioItem,
+  F1TeamRadioPayload,
   F1TelemetryComparePayload,
   F1TrackCarPosition,
   F1TrackMapPayload,
@@ -684,6 +686,90 @@ export async function fetchF1TrackMap(params: {
     outline,
     startPoint,
     cars,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function fetchF1TeamRadio(
+  sessionKey: number,
+  auth?: OpenF1AuthConfig,
+): Promise<F1TeamRadioPayload> {
+  const driversRaw = await openF1GetOptional<Array<Record<string, unknown>>>(
+    `/drivers?session_key=${sessionKey}`,
+    [],
+    auth,
+    21600,
+  );
+  const lapsRaw = await openF1GetOptional<Array<Record<string, unknown>>>(
+    `/laps?session_key=${sessionKey}`,
+    [],
+    auth,
+    7200,
+  );
+  const radioRaw = await openF1GetOptional<Array<Record<string, unknown>>>(
+    `/team_radio?session_key=${sessionKey}`,
+    [],
+    auth,
+    3600,
+  );
+
+  const driverMap = new Map<number, F1Driver>();
+  for (const d of driversRaw) {
+    const mapped = mapDriver(d);
+    if (!driverMap.has(mapped.driverNumber)) {
+      driverMap.set(mapped.driverNumber, mapped);
+    }
+  }
+
+  // Runden-Startzeiten je Fahrer für grobe Runden-Zuordnung der Funk-Clips
+  const lapsByDriver = new Map<number, Array<{ lap: number; startMs: number }>>();
+  for (const l of lapsRaw) {
+    const dNum = Number(l.driver_number);
+    const lap = Number(l.lap_number);
+    const startMs = l.date_start ? Date.parse(String(l.date_start)) : NaN;
+    if (!Number.isFinite(dNum) || !Number.isFinite(lap) || !Number.isFinite(startMs)) continue;
+    const list = lapsByDriver.get(dNum) ?? [];
+    list.push({ lap, startMs });
+    lapsByDriver.set(dNum, list);
+  }
+  for (const list of lapsByDriver.values()) {
+    list.sort((a, b) => a.startMs - b.startMs);
+  }
+
+  const items: F1TeamRadioItem[] = radioRaw
+    .filter((r) => Boolean(r.recording_url))
+    .map((r) => {
+      const dNum = Number(r.driver_number);
+      const drv = driverMap.get(dNum);
+      const dateStr = String(r.date ?? "");
+      const radioMs = dateStr ? Date.parse(dateStr) : NaN;
+      let lapNumber: number | null = null;
+      if (Number.isFinite(radioMs)) {
+        const dLaps = lapsByDriver.get(dNum);
+        if (dLaps && dLaps.length > 0) {
+          for (let i = dLaps.length - 1; i >= 0; i--) {
+            if (dLaps[i].startMs <= radioMs) {
+              lapNumber = dLaps[i].lap;
+              break;
+            }
+          }
+        }
+      }
+      return {
+        driverNumber: dNum,
+        acronym: drv?.acronym ?? `#${dNum}`,
+        fullName: drv?.fullName ?? `Fahrer #${dNum}`,
+        teamColour: drv?.teamColour ?? "#94a3b8",
+        date: dateStr,
+        recordingUrl: String(r.recording_url),
+        lapNumber,
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  return {
+    sessionKey,
+    items,
     fetchedAt: new Date().toISOString(),
   };
 }
