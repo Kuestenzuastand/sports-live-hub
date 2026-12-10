@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { SkiJumpingHillProfile } from "../../../shared/hills";
 import type { SkiJumpingStandingRow } from "../../../shared/ski-jumping";
+import { IconActivity, IconSliders, IconWind } from "../../components/Icons";
 import {
   computeCoachRequest,
   computeWindFairnessAndMovers,
@@ -49,30 +50,20 @@ function CompareBarRow({
   const pctB = Math.min(100, (Math.abs(valB ?? 0) / maxAbs) * 100);
 
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "92px 1fr 124px 1fr 92px",
-        alignItems: "center",
-        gap: "0.45rem",
-        fontSize: "0.8rem",
-        padding: "0.28rem 0",
-        borderBottom: "1px solid rgba(35,50,77,0.5)",
-      }}
-    >
-      <div className="right num" style={{ fontWeight: aWins ? 800 : 500, color: aWins ? "#38bdf8" : "var(--text)" }}>
+    <div className="compare-bar-row">
+      <div className="right num" style={{ fontWeight: aWins ? 700 : 500, color: aWins ? "#00d4ff" : "var(--text)" }}>
         {valA !== null ? `${valA.toFixed(unit === "m/s" ? 2 : 1)} ${unit}` : "—"}
       </div>
-      <div style={{ display: "flex", justifyContent: "flex-end", background: "var(--bg)", height: "10px", borderRadius: "5px", overflow: "hidden" }}>
-        <div style={{ width: `${pctA}%`, background: "#38bdf8", opacity: aWins ? 1 : 0.45 }} />
+      <div style={{ display: "flex", justifyContent: "flex-end", background: "var(--bg)", height: "8px", borderRadius: "4px", overflow: "hidden" }}>
+        <div style={{ width: `${pctA}%`, background: "#00d4ff", opacity: aWins ? 1 : 0.4 }} />
       </div>
-      <div className="center muted-text" style={{ fontSize: "0.72rem", fontWeight: 700, textTransform: "uppercase" }}>
+      <div className="center muted-text" style={{ fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" }}>
         {label}
       </div>
-      <div style={{ display: "flex", justifyContent: "flex-start", background: "var(--bg)", height: "10px", borderRadius: "5px", overflow: "hidden" }}>
-        <div style={{ width: `${pctB}%`, background: "#fb923c", opacity: bWins ? 1 : 0.45 }} />
+      <div style={{ display: "flex", justifyContent: "flex-start", background: "var(--bg)", height: "8px", borderRadius: "4px", overflow: "hidden" }}>
+        <div style={{ width: `${pctB}%`, background: "#ff8a3d", opacity: bWins ? 1 : 0.4 }} />
       </div>
-      <div className="num" style={{ fontWeight: bWins ? 800 : 500, color: bWins ? "#fb923c" : "var(--text)" }}>
+      <div className="num" style={{ fontWeight: bWins ? 700 : 500, color: bWins ? "#ff8a3d" : "var(--text)" }}>
         {valB !== null ? `${valB.toFixed(unit === "m/s" ? 2 : 1)} ${unit}` : "—"}
       </div>
     </div>
@@ -125,10 +116,12 @@ export function SkiJumpingTacticsPanel({
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h3 className="panel-title">🎯 Coach-Request &amp; 95%-HS-Rechner</h3>
+              <h3 className="panel-title">
+                <IconSliders size={15} /> Coach-Request &amp; 95%-HS-Rechner
+              </h3>
               <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
                 {hill.hillName} · {coach.meterValue} Pkt/m · 95%-HS-Pflichtweite:{" "}
-                <strong className="num" style={{ color: "#fde047" }}>
+                <strong className="num" style={{ color: "var(--yellow)" }}>
                   {coach.min95DistanceM.toFixed(1)} m
                 </strong>
               </div>
@@ -141,7 +134,7 @@ export function SkiJumpingTacticsPanel({
                 setWindDeltaMs(0);
               }}
             >
-              ↺ Reset
+              Reset
             </button>
           </div>
 
@@ -211,17 +204,16 @@ export function SkiJumpingTacticsPanel({
           {gateDelta < 0 ? (
             coach.bonusValidAtToBeat ? (
               <div className="pill green" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
-                ✅ Coach-Bonus gültig! {coach.adjustedToBeatM.toFixed(1)} m liegt über 95% HS ({coach.min95DistanceM.toFixed(1)} m).
+                Coach-Bonus gültig · {coach.adjustedToBeatM.toFixed(1)} m &ge; 95% HS ({coach.min95DistanceM.toFixed(1)} m)
               </div>
             ) : (
               <div className="pill red" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
-                ⚠️ Achtung 95%-Regel! Für den Gate-Bonus ({fmt(coach.gateBonusPts, 1, true)} Pkt) muss trotzdem mind.{" "}
-                {coach.min95DistanceM.toFixed(1)} m gesprungen werden!
+                95%-HS-Regel · Mindestens {coach.min95DistanceM.toFixed(1)} m nötig für {fmt(coach.gateBonusPts, 1, true)} Pkt Gate-Bonus
               </div>
             )
           ) : (
             <div className="pill muted" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
-              Schiebe Gate ins Minus (−1 bis −3), um einen Coach Request mit 95%-HS-Prüfung zu simulieren.
+              Gate ins Minus schieben (−1 bis −3) für Coach-Request-Simulation
             </div>
           )}
         </div>
@@ -229,10 +221,12 @@ export function SkiJumpingTacticsPanel({
         {/* 2. Wind-Fairness & Aufholjagd-Radar */}
         <div className="panel">
           <div className="panel-header">
-            <h3 className="panel-title">🌪️ Wind-Fairness &amp; Aufholjagd-Radar</h3>
+            <h3 className="panel-title">
+              <IconWind size={15} /> Wind-Fairness &amp; Aufholjagd
+            </h3>
             {fairness.gatesUsed.length > 0 && (
               <span className="pill blue num">
-                Gates im Durchgang: {fairness.gatesUsed.join(" → ")}
+                Gates: {fairness.gatesUsed.join(" → ")}
               </span>
             )}
           </div>
@@ -240,60 +234,60 @@ export function SkiJumpingTacticsPanel({
           {rows.length > 0 ? (
             <div className="kpi-strip" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))" }}>
               <div className="kpi-box">
-                <div className="kpi-label">🟢 Stärkster Aufwind</div>
-                <div style={{ fontWeight: 800, marginTop: "0.2rem" }}>
+                <div className="kpi-label">Stärkster Aufwind</div>
+                <div style={{ fontWeight: 700, marginTop: "0.2rem", fontSize: "0.92rem" }}>
                   {fairness.bestHeadwind?.name ?? "—"}
                 </div>
-                <div className="num" style={{ color: "#86efac", fontSize: "0.84rem" }}>
+                <div className="num" style={{ color: "var(--green)", fontSize: "0.8rem" }}>
                   {fmt(fairness.bestHeadwind?.windMs ?? null, 2, true)} m/s ({fmt(fairness.bestHeadwind?.windComp ?? null, 1, true)} Pkt)
                 </div>
               </div>
 
               <div className="kpi-box">
-                <div className="kpi-label">🔴 Schwerste Bedingungen</div>
-                <div style={{ fontWeight: 800, marginTop: "0.2rem" }}>
+                <div className="kpi-label">Schwerste Bedingungen</div>
+                <div style={{ fontWeight: 700, marginTop: "0.2rem", fontSize: "0.92rem" }}>
                   {fairness.worstTailwind?.name ?? "—"}
                 </div>
-                <div className="num" style={{ color: "#fca5a5", fontSize: "0.84rem" }}>
+                <div className="num" style={{ color: "#ff7a73", fontSize: "0.8rem" }}>
                   {fmt(fairness.worstTailwind?.windMs ?? null, 2, true)} m/s ({fmt(fairness.worstTailwind?.windComp ?? null, 1, true)} Pkt)
                 </div>
               </div>
 
               <div className="kpi-box">
-                <div className="kpi-label">🚀 Größte Aufholjagd</div>
-                <div style={{ fontWeight: 800, marginTop: "0.2rem" }}>
+                <div className="kpi-label">Größte Aufholjagd</div>
+                <div style={{ fontWeight: 700, marginTop: "0.2rem", fontSize: "0.92rem" }}>
                   {fairness.biggestClimber?.row.name ?? "—"}
                 </div>
-                <div className="num" style={{ color: "#38bdf8", fontSize: "0.84rem" }}>
+                <div className="num" style={{ color: "var(--accent)", fontSize: "0.8rem" }}>
                   {fairness.biggestClimber
-                    ? `+${fairness.biggestClimber.gain} Plätze ↑ (→ P${fairness.biggestClimber.row.rank})`
-                    : "Noch kein 2. Durchgang"}
+                    ? `+${fairness.biggestClimber.gain} Plätze → P${fairness.biggestClimber.row.rank}`
+                    : "Noch kein DG 2"}
                 </div>
               </div>
 
               <div className="kpi-box">
-                <div className="kpi-label">⚡ Schnellster Anlauf</div>
-                <div style={{ fontWeight: 800, marginTop: "0.2rem" }}>
+                <div className="kpi-label">Schnellster Anlauf</div>
+                <div style={{ fontWeight: 700, marginTop: "0.2rem", fontSize: "0.92rem" }}>
                   {fairness.fastestInrun?.name ?? "—"}
                 </div>
-                <div className="num" style={{ color: "#fde047", fontSize: "0.84rem" }}>
+                <div className="num" style={{ color: "var(--yellow)", fontSize: "0.8rem" }}>
                   {fairness.fastestInrun?.speedKmh ? `${fairness.fastestInrun.speedKmh.toFixed(1)} km/h` : "—"}
                 </div>
               </div>
 
               <div className="kpi-box">
-                <div className="kpi-label">✨ Beste Haltungsnoten</div>
-                <div style={{ fontWeight: 800, marginTop: "0.2rem" }}>
+                <div className="kpi-label">Beste Haltungsnoten</div>
+                <div style={{ fontWeight: 700, marginTop: "0.2rem", fontSize: "0.92rem" }}>
                   {fairness.bestStyle?.name ?? "—"}
                 </div>
-                <div className="num" style={{ color: "#c084fc", fontSize: "0.84rem" }}>
+                <div className="num" style={{ color: "var(--purple)", fontSize: "0.8rem" }}>
                   {fairness.bestStyle?.judgePts ? `${fairness.bestStyle.judgePts.toFixed(1)} Pkt.` : "—"}
                 </div>
               </div>
             </div>
           ) : (
-            <div className="muted-text" style={{ fontSize: "0.85rem" }}>
-              Sobald Sprungdaten vorliegen, erscheinen hier automatisch Wind-Fairness, Aufholjagd &amp; Top-Speed.
+            <div className="muted-text" style={{ fontSize: "0.84rem" }}>
+              Wind-Fairness, Aufholjagd und Anlaufwerte erscheinen automatisch mit den Sprungdaten.
             </div>
           )}
         </div>
@@ -302,7 +296,9 @@ export function SkiJumpingTacticsPanel({
       {/* 3. 2-Springer-Direktvergleich (A vs. B) */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">⚖️ 2-Springer-Direktvergleich (Material, Stil &amp; Wind)</h3>
+          <h3 className="panel-title">
+            <IconActivity size={15} /> 2-Springer-Direktvergleich
+          </h3>
           {rows.length >= 2 && jumperA && jumperB && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
               <span style={{ color: "#38bdf8", fontWeight: 800, fontSize: "0.8rem" }}>A:</span>

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { F1SessionOverviewPayload, TyreCompound } from "../../../shared/formula1";
+import { IconActivity, IconRadio, IconSliders, IconWind } from "../../components/Icons";
 import { GapEvolutionChart } from "./GapEvolutionChart";
 import { compoundLetter, formatLapTime } from "./TimingTower";
 
@@ -89,7 +90,9 @@ export function StrategyPanel({
         {/* Pit-Window & Undercut Simulator */}
         <div className="panel">
           <div className="panel-header">
-            <h3 className="panel-title">🧠 Pit-Window &amp; Undercut-Rechner</h3>
+            <h3 className="panel-title">
+              <IconSliders size={15} /> Pit-Window &amp; Undercut
+            </h3>
             <select
               value={focusRow?.driver.driverNumber ?? ""}
               onChange={(e) => onSelectFocusDriver(Number(e.target.value))}
@@ -265,13 +268,15 @@ export function StrategyPanel({
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div className="panel">
             <div className="panel-header">
-              <h3 className="panel-title">🌦️ Streckenwetter</h3>
+              <h3 className="panel-title">
+                <IconWind size={15} /> Streckenwetter
+              </h3>
               <span
                 className={`pill ${
                   data.weatherLatest && data.weatherLatest.rainfall > 0 ? "blue" : "green"
                 }`}
               >
-                {data.weatherLatest && data.weatherLatest.rainfall > 0 ? "🌧️ REGEN" : "☀️ TROCKEN"}
+                {data.weatherLatest && data.weatherLatest.rainfall > 0 ? "Regen" : "Trocken"}
               </span>
             </div>
             {data.weatherLatest ? (
@@ -307,7 +312,9 @@ export function StrategyPanel({
 
           <div className="panel">
             <div className="panel-header">
-              <h3 className="panel-title">📻 Race Control &amp; Flaggen</h3>
+              <h3 className="panel-title">
+                <IconRadio size={15} /> Race Control
+              </h3>
               <span
                 className={`pill ${
                   data.trackStatus === "GREEN"
@@ -384,7 +391,9 @@ export function StrategyPanel({
       {/* Reifen-Stint-Matrix aller Fahrer */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">🛞 Reifen- &amp; Stint-Strategie (Alle Fahrer bis Runde {data.selectedLap})</h3>
+          <h3 className="panel-title">
+            <IconActivity size={15} /> Reifen- &amp; Stint-Strategie (bis R{data.selectedLap})
+          </h3>
           <div style={{ display: "flex", gap: "0.5rem", fontSize: "0.74rem" }}>
             {(["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"] as TyreCompound[]).map((c) => (
               <span key={c} style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>

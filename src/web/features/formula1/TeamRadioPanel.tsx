@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { F1TeamRadioItem } from "../../../shared/formula1";
+import { IconRadio } from "../../components/Icons";
 import { getF1TeamRadio } from "../../lib/api";
 import type { F1DriverMarker } from "./f1Markers";
 
@@ -56,11 +57,11 @@ export function TeamRadioPanel({ sessionKey, driverA, driverB, getMarker }: Prop
       <div className="panel-header">
         <div>
           <h3 className="panel-title">
-            📻 Boxenfunk-Feed (OpenF1 Team Radio)
-            <span className="pill blue num">{filtered.length} Clips</span>
+            <IconRadio size={15} /> Boxenfunk (Team Radio)
+            <span className="pill muted num">{filtered.length} Clips</span>
           </h3>
-          <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
-            Echte Fahrer-Ingenieur-Funksprüche direkt abspielbar (neueste zuerst)
+          <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.14rem" }}>
+            OpenF1 Fahrer-Ingenieur-Funksprüche (neueste zuerst)
           </div>
         </div>
         <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>

@@ -79,12 +79,12 @@ export function MarkerControls({
             left: 0,
             marginTop: "6px",
             zIndex: 60,
-            width: "225px",
+            width: "218px",
             padding: "0.7rem",
-            background: "#0b1324",
+            background: "#10131b",
             border: "1px solid var(--border-bright)",
-            borderRadius: "10px",
-            boxShadow: "0 14px 36px rgba(0,0,0,0.65)",
+            borderRadius: "9px",
+            boxShadow: "0 16px 40px rgba(0,0,0,0.75)",
           }}
           onClick={(e) => e.stopPropagation()}
         >

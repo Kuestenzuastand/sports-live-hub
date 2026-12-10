@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { F1TimingRow, MiniSectorColor, TyreCompound } from "../../../shared/formula1";
+import { IconActivity } from "../../components/Icons";
 import { MarkerControls } from "../ski-jumping/MarkerPopover";
 import type { F1DriverMarker } from "./f1Markers";
 import { computeDrsStatusMap } from "./f1SecondScreenAnalytics";
@@ -74,18 +75,17 @@ export function TimingTower({
       <div className="panel-header">
         <div>
           <h3 className="panel-title">
-            🏁 Live Timing Tower &amp; Minisektoren
-            {isQualifying && <span className="pill red">QUALIFYING · Q1/Q2 CUT-LINES</span>}
+            <IconActivity size={15} /> Timing Tower &amp; Minisektoren
+            {isQualifying && <span className="pill red">Qualifying Cut-Lines</span>}
             {!isQualifying && drsTrainCount > 0 && (
-              <span className="pill green">🚆 {drsTrainCount} DRS-Zug aktiv</span>
+              <span className="pill green">{drsTrainCount} DRS-Zug</span>
             )}
           </h3>
-          <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.15rem" }}>
-            <strong>☆/●</strong> Favorit &amp; Wunschfarbe ·{" "}
-            <span style={{ color: "#c084fc" }}>■</span> Lila = Best ·{" "}
-            <span style={{ color: "#22c55e" }}>■</span> Grün = PB ·{" "}
-            <span style={{ color: "#facc15" }}>■</span> Gelb ·{" "}
-            <span style={{ color: "#38bdf8" }}>■</span> Pit · <strong>A/B</strong> Telemetrie
+          <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.14rem" }}>
+            <span style={{ color: "#b86bff" }}>■</span> Best ·{" "}
+            <span style={{ color: "#00d27a" }}>■</span> PB ·{" "}
+            <span style={{ color: "#f5b82e" }}>■</span> Langsamer ·{" "}
+            <span style={{ color: "#00d4ff" }}>■</span> Box · <strong>A/B</strong> Telemetrie
           </div>
         </div>
       </div>

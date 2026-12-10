@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { F1Driver, F1SessionOverviewPayload, TyreCompound } from "../../../shared/formula1";
+import { IconActivity } from "../../components/Icons";
 import { computeGapEvolution } from "./f1SecondScreenAnalytics";
 
 interface Props {
@@ -75,12 +76,12 @@ export function GapEvolutionChart({
       <div className="panel-header">
         <div>
           <h3 className="panel-title">
-            📉 Gap-Evolution (Aufholjagd-Kurve)
-            {evo.inDrsRange && <span className="pill green">DRS-FENSTER (&lt; 1,0s)</span>}
+            <IconActivity size={15} /> Gap-Evolution (Aufholjagd)
+            {evo.inDrsRange && <span className="pill green">DRS (&lt; 1,0s)</span>}
           </h3>
-          <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
-            Zeitabstand Runde für Runde · Über 0 = <strong>{drvA?.acronym ?? "A"}</strong> vorn · Unter 0 ={" "}
-            <strong>{drvB?.acronym ?? "B"}</strong> vorn · Grüne Zone = DRS (&le; 1,0s)
+          <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.14rem" }}>
+            Über 0 = <strong>{drvA?.acronym ?? "A"}</strong> vorn · Unter 0 ={" "}
+            <strong>{drvB?.acronym ?? "B"}</strong> vorn · Grüne Zone = DRS
           </div>
         </div>
         <div style={{ display: "flex", gap: "0.45rem", alignItems: "center", flexWrap: "wrap" }}>

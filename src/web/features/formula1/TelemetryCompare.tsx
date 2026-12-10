@@ -5,6 +5,7 @@ import type {
   F1TelemetryPoint,
   MiniSectorColor,
 } from "../../../shared/formula1";
+import { IconActivity } from "../../components/Icons";
 import { getF1TelemetryCompare } from "../../lib/api";
 import { formatLapTime } from "./TimingTower";
 
@@ -319,9 +320,11 @@ export function TelemetryCompare({
     <div className="panel" style={{ userSelect: dragStartPct !== null ? "none" : "auto" }}>
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">📈 Runden-Telemetrie-Vergleich (Brush-to-Zoom)</h3>
-          <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
-            Bereich mit der Maus in einem beliebigen Chart markieren zum Hineinzoomen · Doppelklick = Reset
+          <h3 className="panel-title">
+            <IconActivity size={15} /> Runden-Telemetrie &amp; Brush-to-Zoom
+          </h3>
+          <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.14rem" }}>
+            Bereich in einem Chart ziehen zum Zoomen · Doppelklick = Reset
           </div>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", alignItems: "center" }}>

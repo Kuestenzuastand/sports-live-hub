@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { SkiJumpingHillProfile } from "../../../shared/hills";
 import type { SkiJumpingStandingRow } from "../../../shared/ski-jumping";
+import { IconActivity, IconZap } from "../../components/Icons";
 import { buildFourHillsKoBoard } from "./analytics";
 import type { JumperMarker } from "./markers";
 
@@ -21,9 +22,11 @@ export function FourHillsKoPanel({ hill, rows, getMarker }: Props) {
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h3 className="panel-title">🍀 Lucky Loser (Top-5 Cut-Linie)</h3>
-              <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
-                Die 5 punktbesten Duell-Verlierer ziehen ins Finale ein ({ko.meterValue} Pkt/m)
+              <h3 className="panel-title">
+                <IconZap size={15} /> Lucky Loser (Top-5 Cut)
+              </h3>
+              <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
+                Die 5 punktbesten Duell-Verlierer erreichen das Finale ({ko.meterValue} Pkt/m)
               </div>
             </div>
           </div>
@@ -101,9 +104,11 @@ export function FourHillsKoPanel({ hill, rows, getMarker }: Props) {
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h3 className="panel-title">📏 Rückstand in Metern (Top 15)</h3>
-              <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
-                Umrechnung auf {hill.place} (HS{hill.hillSize}): <strong>{ko.meterValue} Punkte = 1,0 Meter</strong>
+              <h3 className="panel-title">
+                <IconActivity size={15} /> Rückstand in Metern (Top 15)
+              </h3>
+              <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
+                {hill.place} (HS{hill.hillSize}) · <strong>{ko.meterValue} Pkt = 1,0 m</strong>
               </div>
             </div>
           </div>
@@ -165,8 +170,10 @@ export function FourHillsKoPanel({ hill, rows, getMarker }: Props) {
       {/* 3. K.O.-Duelle (Paarungen nach Quali/Startnummer) */}
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">⚡ K.O.-Duelle ({ko.duels.length} Paarungen · #1 vs. #{rows.length})</h3>
-          <span className="pill muted">Grün = Duell-Sieger (direkt im Finale)</span>
+          <h3 className="panel-title">
+            <IconZap size={15} /> K.O.-Duelle ({ko.duels.length} Paarungen · #1 vs. #{rows.length})
+          </h3>
+          <span className="pill muted">Grün = Duell-Sieger (Finale)</span>
         </div>
 
         <div

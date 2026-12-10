@@ -1,5 +1,6 @@
 import type { SkiJumpingHillProfile } from "../../../shared/hills";
 import type { SkiJumpingLivePayload, WindSensorReading } from "../../../shared/ski-jumping";
+import { IconMountain } from "../../components/Icons";
 
 interface Props {
   data: SkiJumpingLivePayload;
@@ -396,7 +397,8 @@ export function HillWindVisualizer({ data, hill }: Props) {
       <div className="panel-header">
         <div>
           <h2 className="panel-title">
-            🏔️ {hill.hillName}
+            <IconMountain size={16} />
+            {hill.hillName}
             <span className="pill blue num">
               K{kPoint} / HS{hillSize}
             </span>

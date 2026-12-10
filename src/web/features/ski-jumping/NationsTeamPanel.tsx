@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { SkiJumpingStandingRow } from "../../../shared/ski-jumping";
+import { IconGlobe } from "../../components/Icons";
 import { computeNationsTeamStandings } from "./analytics";
 
 interface Props {
@@ -38,9 +39,11 @@ export function NationsTeamPanel({
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">🌍 Nationen-Check &amp; Virtuelle Team-Wertung</h3>
-          <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
-            Vergleicht die besten {mode === "team4" ? "4 Springer (Team)" : "2 Springer (Super-Team)"} je Nation · Klick auf Nation markiert sie in der Rangliste
+          <h3 className="panel-title">
+            <IconGlobe size={15} /> Nationen- &amp; Team-Wertung
+          </h3>
+          <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
+            Beste {mode === "team4" ? "4 Springer (Team)" : "2 Springer (Super-Team)"} je Nation · Klick markiert Nation
           </div>
         </div>
         <div style={{ display: "flex", gap: "0.35rem" }}>

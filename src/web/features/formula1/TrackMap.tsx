@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { F1TimingRow, F1TrackMapPayload } from "../../../shared/formula1";
+import { IconMap } from "../../components/Icons";
 import { getF1TrackMap } from "../../lib/api";
 import type { F1DriverMarker } from "./f1Markers";
 import { computePitExitGhostOnTrack } from "./f1SecondScreenAnalytics";
@@ -122,30 +123,31 @@ export function TrackMap({
       <div className="panel-header">
         <div>
           <h3 className="panel-title">
-            🗺️ Live Trackmap – {mapData?.circuitName ?? "Circuit"}
-            <span className="pill blue num">Runde {selectedLap}</span>
+            <IconMap size={15} />
+            Trackmap · {mapData?.circuitName ?? "Circuit"}
+            <span className="pill muted num">R{selectedLap}</span>
             {pitGhost && (
               <span className={`pill ${pitGhost.cleanAir ? "green" : "yellow"}`}>
-                👻 {pitGhost.acronym} Pit-Exit → P{pitGhost.rejoinPos ?? "?"} (
+                Pit-Exit {pitGhost.acronym} → P{pitGhost.rejoinPos ?? "?"} (
                 {pitGhost.cleanAir ? "Clean Air" : "Traffic"})
               </span>
             )}
           </h3>
-          <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
-            {enrichedCars.length} Fahrzeuge auf der Strecke · Klick = Fahrer A · Shift+Klick = Fahrer B
+          <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.14rem" }}>
+            {enrichedCars.length} Fahrzeuge · Klick = Fahrer A · Shift+Klick = Fahrer B
           </div>
         </div>
-        <div style={{ display: "flex", gap: "0.4rem", alignItems: "center", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "0.35rem", alignItems: "center", flexWrap: "wrap" }}>
           <button
             type="button"
             className={`btn ${ghostMode !== "off" ? "active-live" : ""}`}
-            style={{ fontSize: "0.74rem", padding: "0.24rem 0.55rem" }}
+            style={{ fontSize: "0.73rem", padding: "0.24rem 0.55rem" }}
             onClick={() =>
               setGhostMode((m) => (m === "normal" ? "vsc" : m === "vsc" ? "off" : "normal"))
             }
             title="Pit-Exit-Ghost umschalten (Normal / VSC / Aus)"
           >
-            👻 Ghost:{" "}
+            Pit-Ghost:{" "}
             {ghostMode === "normal"
               ? `Normal (-${pitLossNormalSec}s)`
               : ghostMode === "vsc"
@@ -177,10 +179,10 @@ export function TrackMap({
 
       <div
         style={{
-          background: "radial-gradient(circle at 50% 45%, #111c33 0%, #070b14 100%)",
+          background: "radial-gradient(circle at 50% 45%, #121621 0%, #07090d 100%)",
           border: "1px solid var(--border)",
-          borderRadius: "12px",
-          padding: "0.45rem",
+          borderRadius: "9px",
+          padding: "0.4rem",
           position: "relative",
         }}
       >

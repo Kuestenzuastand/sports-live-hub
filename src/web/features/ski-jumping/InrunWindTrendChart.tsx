@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { SkiJumpingStandingRow } from "../../../shared/ski-jumping";
+import { IconActivity } from "../../components/Icons";
 import { computeInrunWindTrend } from "./analytics";
 
 interface Props {
@@ -46,14 +47,16 @@ export function InrunWindTrendChart({ rows }: Props) {
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h3 className="panel-title">📈 Anlaufspur- &amp; Wind-Trend (Verlauf über den Durchgang)</h3>
-          <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "0.14rem" }}>
-            <span style={{ color: "#38bdf8" }}>━━</span> Anlaufgeschwindigkeit (km/h) ·{" "}
-            <span style={{ color: "#22c55e" }}>▮</span> Aufwind ·{" "}
-            <span style={{ color: "#ef4444" }}>▮</span> Rückenwind (nach Startnummer)
+          <h3 className="panel-title">
+            <IconActivity size={15} /> Anlaufspur- &amp; Wind-Trend
+          </h3>
+          <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
+            <span style={{ color: "#00d4ff" }}>━━</span> Anlauf (km/h) ·{" "}
+            <span style={{ color: "#00d27a" }}>▮</span> Aufwind ·{" "}
+            <span style={{ color: "#ff3b30" }}>▮</span> Rückenwind
           </div>
         </div>
-        <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
           <span
             className={`pill ${
               trend.speedDeltaKmh !== null && trend.speedDeltaKmh <= -0.25
@@ -63,7 +66,7 @@ export function InrunWindTrendChart({ rows }: Props) {
                   : "blue"
             }`}
           >
-            🎿 {trend.speedSummary}
+            {trend.speedSummary}
           </span>
           <span
             className={`pill ${
@@ -74,7 +77,7 @@ export function InrunWindTrendChart({ rows }: Props) {
                   : "muted"
             }`}
           >
-            🌬️ {trend.windSummary}
+            {trend.windSummary}
           </span>
         </div>
       </div>
