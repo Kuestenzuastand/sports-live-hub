@@ -66,9 +66,8 @@ function formatCountdown(targetIso: string | null, nowMs: number): string {
   const d = Math.floor(diffSec / 86400);
   const h = Math.floor((diffSec % 86400) / 3600);
   const m = Math.floor((diffSec % 3600) / 60);
-  const s = diffSec % 60;
-  if (d > 0) return `${d}T ${h}h ${m}m`;
-  return `${h}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
+  if (d > 0) return `${d}T ${h}h`;
+  return `${h}h ${String(m).padStart(2, "0")}m`;
 }
 
 export function SkiJumpingView({
@@ -333,7 +332,7 @@ export function SkiJumpingView({
             </span>
           )}
 
-          <span className="num muted-text" style={{ fontSize: "0.72rem", display: tvMode ? "none" : undefined }}>
+          <span className="num muted-text hide-mobile" style={{ fontSize: "0.72rem", display: tvMode ? "none" : undefined }}>
             {isFetching ? "Lädt…" : formatTimeDe(data?.fetchedAt ?? null)}
           </span>
 

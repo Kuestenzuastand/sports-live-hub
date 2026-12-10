@@ -1186,7 +1186,11 @@ input[type="range"] { accent-color: var(--sport-accent); cursor: pointer; }
   }
 
   .stage-event-title {
-    font-size: 1rem;
+    font-size: 0.96rem;
+  }
+
+  .hide-mobile {
+    display: none !important;
   }
 
   .panel {
