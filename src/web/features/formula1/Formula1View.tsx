@@ -3,13 +3,14 @@ import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
 } from "../../../shared/formula1";
+import { AppSheet } from "../../components/AppSheet";
 import {
-  IconActivity,
-  IconMap,
-  IconRadio,
-  IconSliders,
+  IconBell,
+  IconChevronDown,
+  IconRefresh,
+  IconX,
 } from "../../components/Icons";
-import { LiveStatusBar, type LiveDataMode } from "../../components/LiveStatusBar";
+import type { LiveDataMode } from "../../components/LiveStatusBar";
 import { getF1SessionOverview, getF1Sessions } from "../../lib/api";
 import {
   playAlertTone,
@@ -24,13 +25,23 @@ import { TelemetryCompare } from "./TelemetryCompare";
 import { TimingTower } from "./TimingTower";
 import { TrackMap } from "./TrackMap";
 
+export type F1Tab = "timing" | "telemetry" | "strategy" | "radio";
+
 interface Props {
+  activeTab: F1Tab;
+  onChangeTab: (tab: F1Tab) => void;
   tvDelaySec: number;
   audioAlertsEnabled: boolean;
   tvMode: boolean;
 }
 
-export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) {
+export function Formula1View({
+  activeTab,
+  onChangeTab,
+  tvDelaySec,
+  audioAlertsEnabled,
+  tvMode,
+}: Props) {
   const [year, setYear] = useState<number>(2026);
   const [sessions, setSessions] = useState<F1SessionSummary[]>([]);
   const [sessionKey, setSessionKey] = useState<number>(11436);
@@ -40,12 +51,15 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
-  const [subTab, setSubTab] = useState<"timing" | "telemetry" | "strategy" | "radio">("timing");
 
   const [driverA, setDriverA] = useState<number>(1);
   const [driverB, setDriverB] = useState<number>(4);
   const [isFetching, setIsFetching] = useState<boolean>(false);
   const [activeAlert, setActiveAlert] = useState<AlertNotice | null>(null);
+
+  const [sessionSheetOpen, setSessionSheetOpen] = useState<boolean>(false);
+  const [sessionFilter, setSessionFilter] = useState<"all" | "race" | "quali">("all");
+  const [expandedDriver, setExpandedDriver] = useState<number | null>(null);
 
   const { markers, getMarker, toggleFavorite, setCustomColor, clearAllMarkers } =
     useF1DriverMarkers();
@@ -111,9 +125,7 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
 
   useEffect(() => {
     if (!f1PollSec) return;
-    const id = window.setInterval(() => {
-      loadOverview();
-    }, f1PollSec * 1000);
+    const id = window.setInterval(() => loadOverview(), f1PollSec * 1000);
     return () => window.clearInterval(id);
   }, [f1PollSec, loadOverview]);
 
@@ -149,8 +161,8 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
           overview.trackStatus === "RED"
             ? "Rote Flagge"
             : overview.trackStatus === "SC"
-              ? "Safety Car ausgelöst"
-              : "Virtual Safety Car (VSC)",
+              ? "Safety Car"
+              : "Virtual Safety Car",
         detail: `Runde ${overview.selectedLap} · Pit-Fenster prüfen`,
         createdAt: Date.now(),
       });
@@ -182,164 +194,125 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
       .filter((x) => Boolean(x.marker?.isFavorite || x.marker?.color));
   }, [overview, getMarker]);
 
+  const filteredSessions = useMemo(() => {
+    if (sessionFilter === "race") {
+      return sessions.filter((s) => s.sessionName.toLowerCase().includes("race") || s.sessionName.toLowerCase().includes("sprint"));
+    }
+    if (sessionFilter === "quali") {
+      return sessions.filter((s) => s.sessionName.toLowerCase().includes("qualifying"));
+    }
+    return sessions;
+  }, [sessions, sessionFilter]);
+
   const isQualifying = overview
     ? isQualifyingSession(overview.session.sessionName, overview.session.sessionType)
     : false;
 
   return (
     <div>
-      {/* 1. Kompakte Motorsport-Leiste: Status + Jahr/Session + Runden-Scrubber */}
-      <LiveStatusBar
-        mode={f1LiveMode}
-        isFetching={isFetching}
-        lastUpdatedIso={overview?.fetchedAt ?? null}
-        pollIntervalSec={f1PollSec}
-        tvDelaySec={tvDelaySec}
-        pendingSnapshots={pendingSnapshots}
-        isHoldingForDelay={isHoldingForDelay}
-        onRefresh={loadOverview}
-        activeAlert={activeAlert}
-        onDismissAlert={() => setActiveAlert(null)}
-        controls={
-          <>
-            <select
-              value={year}
-              onChange={(e) => setYear(Number(e.target.value))}
-              aria-label="Saison"
-              style={{ width: "84px" }}
-            >
-              <option value={2026}>2026</option>
-              <option value={2025}>2025</option>
-              <option value={2024}>2024</option>
-            </select>
-
-            <select
-              value={sessionKey}
-              onChange={(e) => {
-                setSessionKey(Number(e.target.value));
-                setSelectedLap(null);
-              }}
-              aria-label="F1 Session"
-              style={{ maxWidth: "310px" }}
-            >
-              {sessions.length === 0 && (
-                <option value={11436}>Abu Dhabi · Race</option>
-              )}
-              {sessions.map((s) => (
-                <option key={s.sessionKey} value={s.sessionKey}>
-                  {s.countryName} ({s.circuitShortName}) · {s.sessionName}
-                </option>
-              ))}
-            </select>
-          </>
-        }
-        rightControls={
-          overview ? (
-            <div className="lap-scrubber">
-              <span className="num" style={{ fontSize: "0.78rem", fontWeight: 700, whiteSpace: "nowrap" }}>
-                R{sliderLap ?? overview.selectedLap}/{overview.totalLaps}
-              </span>
-              <input
-                type="range"
-                min={1}
-                max={overview.totalLaps}
-                value={sliderLap ?? overview.selectedLap}
-                onChange={(e) => setSliderLap(Number(e.target.value))}
-                style={{ width: "130px" }}
-                aria-label="Runde auswählen"
-              />
+      {/* 1. MINIMALER 46px STAGE HEADER (Session klickbar für Sheet + Runden-Anzeige) */}
+      <div className="stage-header">
+        <button
+          type="button"
+          className="stage-event-btn"
+          onClick={() => setSessionSheetOpen(true)}
+          title="Grand Prix & Session wechseln"
+        >
+          <span className={`status-badge ${f1LiveMode}`}>
+            {f1LiveMode !== "archive" && <span className="pulse-dot" />}
+            {f1LiveMode === "live" ? "Live" : f1LiveMode === "standby" ? "Standby" : "Archiv"}
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div className="stage-event-title">
+              {overview ? `${overview.session.circuitShortName} · ${overview.session.sessionName}` : "Formel 1"}
             </div>
-          ) : null
-        }
-      />
+            <div className="stage-event-meta">
+              {overview ? `${overview.session.countryName} · Saison ${overview.session.year}` : "OpenF1 Pit Wall"}
+            </div>
+          </div>
+          <IconChevronDown size={15} style={{ color: "var(--muted)", flexShrink: 0 }} />
+        </button>
 
-      {/* 2. Schlanke F1 Watchlist */}
+        <div className="stage-actions">
+          {overview && (
+            <span className="pill muted num">
+              R{sliderLap ?? overview.selectedLap}/{overview.totalLaps}
+            </span>
+          )}
+          {tvDelaySec > 0 && f1LiveMode === "live" && (
+            <span className="pill blue num">
+              -{tvDelaySec}s {isHoldingForDelay ? "…" : `(${pendingSnapshots})`}
+            </span>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={loadOverview}
+            disabled={isFetching}
+            aria-label="Aktualisieren"
+          >
+            <IconRefresh size={15} />
+          </button>
+        </div>
+      </div>
+
+      {activeAlert && (
+        <div className="alert-toast">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+            <IconBell size={14} style={{ color: "var(--sport-accent)" }} />
+            <strong>{activeAlert.title}</strong>
+            {activeAlert.detail && <span className="muted-text">{activeAlert.detail}</span>}
+          </div>
+          <button type="button" className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => setActiveAlert(null)}>
+            <IconX size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Kompakte F1 Watchlist */}
       {pinnedMarkedRows.length > 0 && (
-        <div className="watchlist-strip">
-          <span className="watchlist-label">Watchlist</span>
+        <div className="watchlist-bar">
           {pinnedMarkedRows.map(({ row, marker }) => {
             const accent = marker?.color ?? "#f5b82e";
             return (
               <div
                 key={row.driver.driverNumber}
                 className="watch-chip"
-                onClick={() => setDriverA(row.driver.driverNumber)}
-                title="Klick: Als Fahrer A fokussieren"
-                style={{ cursor: "pointer", borderLeft: `3px solid ${accent}` }}
+                onClick={() => {
+                  setDriverA(row.driver.driverNumber);
+                  setExpandedDriver(row.driver.driverNumber);
+                  onChangeTab("timing");
+                }}
+                style={{ borderLeft: `3px solid ${accent}` }}
               >
-                <strong className="num" style={{ color: accent }}>
-                  P{row.position}
-                </strong>
+                <strong className="num" style={{ color: accent }}>P{row.position}</strong>
                 <span>
-                  {marker?.isFavorite && <span style={{ color: "#f5b82e", marginRight: "3px" }}>★</span>}
+                  {marker?.isFavorite && <span style={{ color: "#f5b82e", marginRight: 3 }}>★</span>}
                   <strong className="num">{row.driver.acronym}</strong>
                 </span>
                 {marker?.label && (
-                  <span
-                    style={{
-                      fontSize: "0.64rem",
-                      fontWeight: 700,
-                      padding: "0.04rem 0.34rem",
-                      borderRadius: "4px",
-                      background: accent,
-                      color: "#06090f",
-                    }}
-                  >
+                  <span style={{ fontSize: "0.62rem", fontWeight: 700, padding: "1px 5px", borderRadius: 4, background: accent, color: "#06080d" }}>
                     {marker.label}
                   </span>
                 )}
                 <span className="num muted-text" style={{ fontSize: "0.72rem" }}>
-                  {row.gapToLeaderText} · {row.strategy.currentCompound[0]}({row.strategy.tyreAgeLaps}L) · Pit→P
-                  {row.strategy.predictedRejoinPosNormal ?? "?"}
+                  {row.gapToLeaderText} · {row.strategy.currentCompound[0]}({row.strategy.tyreAgeLaps}L)
                 </span>
               </div>
             );
           })}
-          {!tvMode && (
+          {!tvMode && Object.keys(markers).length > 0 && (
             <button
               type="button"
               className="btn"
-              style={{ marginLeft: "auto", fontSize: "0.7rem", padding: "0.18rem 0.48rem" }}
+              style={{ fontSize: "0.68rem", padding: "0.2rem 0.45rem" }}
               onClick={clearAllMarkers}
-              title={`Alle ${Object.keys(markers).length} F1-Marker löschen`}
             >
-              Reset
+              Marker löschen
             </button>
           )}
         </div>
       )}
-
-      {/* 3. Unterstrichene Broadcast-Tabs */}
-      <div className="sub-tabs">
-        <button
-          type="button"
-          className={`sub-tab ${subTab === "timing" ? "active" : ""}`}
-          onClick={() => setSubTab("timing")}
-        >
-          <IconMap size={14} /> Track &amp; Timing
-        </button>
-        <button
-          type="button"
-          className={`sub-tab ${subTab === "telemetry" ? "active" : ""}`}
-          onClick={() => setSubTab("telemetry")}
-        >
-          <IconActivity size={14} /> Telemetrie
-        </button>
-        <button
-          type="button"
-          className={`sub-tab ${subTab === "strategy" ? "active" : ""}`}
-          onClick={() => setSubTab("strategy")}
-        >
-          <IconSliders size={14} /> Strategie &amp; Gaps
-        </button>
-        <button
-          type="button"
-          className={`sub-tab ${subTab === "radio" ? "active" : ""}`}
-          onClick={() => setSubTab("radio")}
-        >
-          <IconRadio size={14} /> Boxenfunk
-        </button>
-      </div>
 
       {error && (
         <div className="err-banner" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem" }}>
@@ -356,26 +329,61 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
         </div>
       ) : overview ? (
         <>
-          {subTab === "timing" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-              <TrackMap
-                sessionKey={overview.session.sessionKey}
-                selectedLap={overview.selectedLap}
-                timingRows={overview.timingRows}
-                driverA={driverA}
-                driverB={driverB}
-                trackStatus={overview.trackStatus}
-                pitLossNormalSec={overview.pitLossNormalSec}
-                pitLossVscSec={overview.pitLossVscSec}
-                getMarker={getMarker}
-                onSelectDriverA={setDriverA}
-                onSelectDriverB={setDriverB}
-              />
+          {/* TAB 1: F1TV SPLIT COCKPIT (Trackmap + Scrubber & Timing Tower side-by-side!) */}
+          {activeTab === "timing" && (
+            <div className="split-f1-cockpit">
+              {/* Trackmap Stage (auf Desktop rechts via order, auf Handy direkt ganz oben!) */}
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", minWidth: 0 }}>
+                <TrackMap
+                  sessionKey={overview.session.sessionKey}
+                  selectedLap={overview.selectedLap}
+                  timingRows={overview.timingRows}
+                  driverA={driverA}
+                  driverB={driverB}
+                  trackStatus={overview.trackStatus}
+                  pitLossNormalSec={overview.pitLossNormalSec}
+                  pitLossVscSec={overview.pitLossVscSec}
+                  getMarker={getMarker}
+                  onSelectDriverA={(n) => {
+                    setDriverA(n);
+                    setExpandedDriver(n);
+                  }}
+                  onSelectDriverB={setDriverB}
+                />
+
+                {/* Sauberer Runden-Replay-Scrubber direkt unter der Trackmap */}
+                <div
+                  className="panel"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "0.75rem",
+                    padding: "0.6rem 0.85rem",
+                  }}
+                >
+                  <span className="kpi-label" style={{ whiteSpace: "nowrap" }}>Runden-Replay</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={overview.totalLaps}
+                    value={sliderLap ?? overview.selectedLap}
+                    onChange={(e) => setSliderLap(Number(e.target.value))}
+                    style={{ flex: 1 }}
+                  />
+                  <strong className="num" style={{ fontSize: "0.84rem", minWidth: "60px", textAlign: "right" }}>
+                    R{sliderLap ?? overview.selectedLap} / {overview.totalLaps}
+                  </strong>
+                </div>
+              </div>
+
+              {/* F1 Broadcast Timing Tower */}
               <TimingTower
                 rows={overview.timingRows}
                 driverA={driverA}
                 driverB={driverB}
                 isQualifying={isQualifying}
+                expandedDriver={expandedDriver}
+                onToggleExpand={(n) => setExpandedDriver((prev) => (prev === n ? null : n))}
                 getMarker={getMarker}
                 onToggleFavorite={toggleFavorite}
                 onSetCustomColor={setCustomColor}
@@ -385,7 +393,7 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
             </div>
           )}
 
-          {subTab === "telemetry" && (
+          {activeTab === "telemetry" && (
             <TelemetryCompare
               sessionKey={overview.session.sessionKey}
               drivers={overview.drivers}
@@ -398,7 +406,7 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
             />
           )}
 
-          {subTab === "strategy" && (
+          {activeTab === "strategy" && (
             <StrategyPanel
               data={overview}
               focusDriverNumber={driverA}
@@ -408,7 +416,7 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
             />
           )}
 
-          {subTab === "radio" && (
+          {activeTab === "radio" && (
             <TeamRadioPanel
               sessionKey={overview.session.sessionKey}
               driverA={driverA}
@@ -418,6 +426,76 @@ export function Formula1View({ tvDelaySec, audioAlertsEnabled, tvMode }: Props) 
           )}
         </>
       ) : null}
+
+      {/* =========================================================
+          F1 SESSION- & SAISON-SHEET
+         ========================================================= */}
+      <AppSheet
+        open={sessionSheetOpen}
+        title="Grand Prix & Session"
+        subtitle={`Saison ${year} · ${sessions.length} Sessions`}
+        onClose={() => setSessionSheetOpen(false)}
+      >
+        <div>
+          <div className="kpi-label" style={{ marginBottom: "0.35rem" }}>Saison</div>
+          <div style={{ display: "flex", gap: "0.35rem" }}>
+            {[2026, 2025, 2024].map((y) => (
+              <button
+                key={y}
+                type="button"
+                className={`btn ${year === y ? "primary" : ""}`}
+                style={{ flex: 1, justifyContent: "center" }}
+                onClick={() => setYear(y)}
+              >
+                {y}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: "flex", gap: "0.35rem" }}>
+          {[
+            { id: "all", label: "Alle" },
+            { id: "race", label: "Rennen & Sprint" },
+            { id: "quali", label: "Qualifying" },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`btn ${sessionFilter === f.id ? "active-live" : ""}`}
+              style={{ flex: 1, justifyContent: "center", fontSize: "0.73rem" }}
+              onClick={() => setSessionFilter(f.id as "all" | "race" | "quali")}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+          {filteredSessions.map((s) => (
+            <button
+              key={s.sessionKey}
+              type="button"
+              className={`sheet-list-item ${s.sessionKey === sessionKey ? "active" : ""}`}
+              onClick={() => {
+                setSessionKey(s.sessionKey);
+                setSelectedLap(null);
+                setSessionSheetOpen(false);
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>
+                  {s.countryName} · {s.circuitShortName}
+                </div>
+                <div className="muted-text num" style={{ fontSize: "0.72rem" }}>
+                  {s.dateStart ? new Date(s.dateStart).toLocaleDateString("de-DE") : ""}
+                </div>
+              </div>
+              <span className="pill muted">{s.sessionName}</span>
+            </button>
+          ))}
+        </div>
+      </AppSheet>
     </div>
   );
 }

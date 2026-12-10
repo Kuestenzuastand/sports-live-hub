@@ -1,184 +1,330 @@
 import { useState } from "react";
-import { SPORT_MODULES, type SportId } from "../shared/sports";
+import type { SportId } from "../shared/sports";
+import { AppSheet } from "./components/AppSheet";
 import {
   BrandLogoMark,
+  IconActivity,
   IconBell,
   IconBellOff,
   IconClock,
   IconF1,
+  IconMap,
+  IconMountain,
+  IconRadio,
+  IconSettings,
   IconSki,
+  IconSliders,
+  IconTrophy,
   IconTv,
-  IconX,
+  IconZap,
 } from "./components/Icons";
 import { useSecondScreenPrefs } from "./lib/secondScreen";
-import { SkiJumpingView } from "./features/ski-jumping/SkiJumpingView";
-import { Formula1View } from "./features/formula1/Formula1View";
+import { SkiJumpingView, type SkiTab } from "./features/ski-jumping/SkiJumpingView";
+import { Formula1View, type F1Tab } from "./features/formula1/Formula1View";
+
+const SKI_NAV: Array<{ id: SkiTab; label: string; shortLabel: string; icon: typeof IconMountain }> = [
+  { id: "live", label: "Schanze & Live", shortLabel: "Live", icon: IconMountain },
+  { id: "tactics", label: "Taktik & Vergleich", shortLabel: "Taktik", icon: IconSliders },
+  { id: "ko", label: "K.O. & Tournee", shortLabel: "Tournee", icon: IconZap },
+  { id: "gwc", label: "Gesamtweltcup", shortLabel: "Weltcup", icon: IconTrophy },
+];
+
+const F1_NAV: Array<{ id: F1Tab; label: string; shortLabel: string; icon: typeof IconMap }> = [
+  { id: "timing", label: "Track & Timing", shortLabel: "Live", icon: IconMap },
+  { id: "telemetry", label: "Telemetrie & Zoom", shortLabel: "Telemetrie", icon: IconActivity },
+  { id: "strategy", label: "Strategie & Gaps", shortLabel: "Strategie", icon: IconSliders },
+  { id: "radio", label: "Boxenfunk", shortLabel: "Funk", icon: IconRadio },
+];
 
 export function App() {
   const [activeSport, setActiveSport] = useState<SportId>("ski-jumping");
-  const [delayOpen, setDelayOpen] = useState(false);
+  const [skiTab, setSkiTab] = useState<SkiTab>("live");
+  const [f1Tab, setF1Tab] = useState<F1Tab>("timing");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const { prefs, setTvDelaySec, toggleAudioAlerts, toggleTvMode } = useSecondScreenPrefs();
+
+  const navItems = activeSport === "ski-jumping" ? SKI_NAV : F1_NAV;
+  const activeTabId = activeSport === "ski-jumping" ? skiTab : f1Tab;
+
+  const handleSelectTab = (id: string) => {
+    if (activeSport === "ski-jumping") setSkiTab(id as SkiTab);
+    else setF1Tab(id as F1Tab);
+  };
 
   return (
     <div
-      className={`app-shell ${prefs.tvMode ? "tv-mode" : ""}`}
+      className={`cockpit-shell ${prefs.tvMode ? "tv-mode" : ""}`}
       data-sport={activeSport}
     >
-      <header className="topbar">
-        {/* Brand + Sport Switcher */}
-        <div style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
-          <div className="brand">
-            <BrandLogoMark size={26} />
-            <div>
-              <div className="brand-title">Sports Live Hub</div>
-              {!prefs.tvMode && (
-                <div className="brand-sub">
-                  {activeSport === "ski-jumping"
-                    ? "FIS Alpine Telemetry"
-                    : "F1 Pit-Wall Telemetry"}
-                </div>
-              )}
+      {/* =========================================================
+          DESKTOP LEFT BROADCAST RAIL (228px)
+         ========================================================= */}
+      <aside className="desktop-rail" aria-label="Hauptnavigation">
+        <div className="rail-brand">
+          <BrandLogoMark size={26} />
+          <div>
+            <div className="rail-brand-title">Sports Hub</div>
+            <div className="rail-brand-sub">
+              {activeSport === "ski-jumping" ? "Alpine Timing" : "F1 Pit Wall"}
             </div>
           </div>
+        </div>
 
-          <nav className="sport-tabs" aria-label="Sportart auswählen">
-            {SPORT_MODULES.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                className={`sport-tab ${activeSport === m.id ? "active" : ""}`}
-                onClick={() => setActiveSport(m.id)}
-              >
-                {m.id === "ski-jumping" ? <IconSki size={15} /> : <IconF1 size={15} />}
-                <span>{m.shortName}</span>
-              </button>
-            ))}
+        {/* Sport Switcher */}
+        <div className="rail-sport-switch">
+          <button
+            type="button"
+            className={`rail-sport-btn ${activeSport === "ski-jumping" ? "active" : ""}`}
+            onClick={() => setActiveSport("ski-jumping")}
+          >
+            <IconSki size={14} /> Ski
+          </button>
+          <button
+            type="button"
+            className={`rail-sport-btn ${activeSport === "formula1" ? "active" : ""}`}
+            onClick={() => setActiveSport("formula1")}
+          >
+            <IconF1 size={14} /> F1
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <div>
+          <div className="rail-section-label">Ansichten</div>
+          <nav className="rail-nav">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`rail-nav-item ${activeTabId === item.id ? "active" : ""}`}
+                  onClick={() => handleSelectTab(item.id)}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </nav>
         </div>
 
-        {/* Compact Second-Screen Utilities (TV-Delay Popover, Audio Alerts, TV Mode) */}
-        <div className="header-utilities">
+        {/* Second-Screen Utilities anchored at bottom of rail */}
+        <div className="rail-footer">
+          <div className="rail-section-label">Second Screen</div>
           <button
             type="button"
-            className={`util-btn ${prefs.tvDelaySec > 0 ? "active" : ""}`}
-            onClick={() => setDelayOpen((v) => !v)}
-            title="TV-Delay Spoiler-Schutz (Stream-Versatz ausgleichen)"
+            className={`rail-util-btn ${prefs.tvDelaySec > 0 ? "active" : ""}`}
+            onClick={() => setSettingsOpen(true)}
           >
-            <IconClock size={14} />
-            <span className="num">
-              {prefs.tvDelaySec > 0 ? `Sync -${prefs.tvDelaySec}s` : "TV-Sync"}
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+              <IconClock size={14} /> TV-Sync
             </span>
+            <span className="num">{prefs.tvDelaySec > 0 ? `-${prefs.tvDelaySec}s` : "0s"}</span>
           </button>
 
           <button
             type="button"
-            className={`util-btn ${prefs.audioAlertsEnabled ? "active" : ""}`}
+            className={`rail-util-btn ${prefs.audioAlertsEnabled ? "active" : ""}`}
             onClick={toggleAudioAlerts}
-            title={
-              prefs.audioAlertsEnabled
-                ? "Audio-Alerts aktiv (Klick zum Deaktivieren)"
-                : "Audio-Alerts aktivieren (Favoriten-Start, Safety Car, Pitstops)"
-            }
           >
-            {prefs.audioAlertsEnabled ? <IconBell size={14} /> : <IconBellOff size={14} />}
-            <span>{prefs.audioAlertsEnabled ? "Alerts" : "Stumm"}</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+              {prefs.audioAlertsEnabled ? <IconBell size={14} /> : <IconBellOff size={14} />}
+              Audio-Alerts
+            </span>
+            <span>{prefs.audioAlertsEnabled ? "AN" : "AUS"}</span>
           </button>
 
           <button
             type="button"
-            className={`util-btn ${prefs.tvMode ? "active" : ""}`}
+            className={`rail-util-btn ${prefs.tvMode ? "active" : ""}`}
             onClick={toggleTvMode}
-            title="TV- / Couch-Modus umschalten"
           >
-            <IconTv size={14} />
-            <span>TV-Modus</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem" }}>
+              <IconTv size={14} /> Couch-Modus
+            </span>
+            <span>{prefs.tvMode ? "AN" : "AUS"}</span>
           </button>
+        </div>
+      </aside>
 
-          {delayOpen && (
-            <div className="delay-popover">
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  marginBottom: "0.5rem",
-                }}
-              >
-                <span
-                  style={{
-                    fontFamily: "var(--font-display)",
-                    fontSize: "0.95rem",
-                    fontWeight: 700,
-                    letterSpacing: "0.04em",
-                    textTransform: "uppercase",
-                  }}
-                >
-                  TV-Delay Spoiler-Schutz
-                </span>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: "0.18rem 0.35rem" }}
-                  onClick={() => setDelayOpen(false)}
-                >
-                  <IconX size={13} />
-                </button>
-              </div>
-              <p
-                className="muted-text"
-                style={{ fontSize: "0.75rem", margin: "0 0 0.65rem", lineHeight: 1.4 }}
-              >
-                Verzögert Live-Updates exakt um den Versatz deines TV-Streams (Sky, ORF, DAZN, F1TV).
-              </p>
+      {/* =========================================================
+          MOBILE 52px APP TOPBAR (Zero Bloat)
+         ========================================================= */}
+      <header className="mobile-topbar">
+        <div style={{ display: "flex", alignItems: "center", gap: "0.55rem" }}>
+          <BrandLogoMark size={24} />
+          <div className="mobile-sport-pill">
+            <button
+              type="button"
+              className={`mobile-sport-btn ${activeSport === "ski-jumping" ? "active" : ""}`}
+              onClick={() => setActiveSport("ski-jumping")}
+            >
+              <IconSki size={14} /> Skispringen
+            </button>
+            <button
+              type="button"
+              className={`mobile-sport-btn ${activeSport === "formula1" ? "active" : ""}`}
+              onClick={() => setActiveSport("formula1")}
+            >
+              <IconF1 size={14} /> Formel 1
+            </button>
+          </div>
+        </div>
 
-              <div style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap", marginBottom: "0.65rem" }}>
-                {[0, 15, 25, 35, 45].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className={`btn ${prefs.tvDelaySec === preset ? "primary" : ""}`}
-                    style={{ fontSize: "0.72rem", padding: "0.22rem 0.48rem" }}
-                    onClick={() => setTvDelaySec(preset)}
-                  >
-                    {preset === 0 ? "Echtzeit" : `-${preset}s`}
-                  </button>
-                ))}
-              </div>
-
-              <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-                <input
-                  type="range"
-                  min={0}
-                  max={60}
-                  step={1}
-                  value={prefs.tvDelaySec}
-                  onChange={(e) => setTvDelaySec(Number(e.target.value))}
-                  style={{ flex: 1 }}
-                />
-                <span className="num" style={{ fontSize: "0.82rem", fontWeight: 700, minWidth: "38px", textAlign: "right" }}>
-                  -{prefs.tvDelaySec}s
-                </span>
-              </div>
-            </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+          {prefs.tvDelaySec > 0 && (
+            <button
+              type="button"
+              className="pill blue num"
+              style={{ border: "1px solid var(--sport-accent-border)", cursor: "pointer" }}
+              onClick={() => setSettingsOpen(true)}
+            >
+              -{prefs.tvDelaySec}s
+            </button>
           )}
+          <button
+            type="button"
+            className={`icon-btn ${prefs.tvDelaySec > 0 || prefs.audioAlertsEnabled ? "active" : ""}`}
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Second-Screen Einstellungen"
+          >
+            <IconSettings size={16} />
+          </button>
         </div>
       </header>
 
-      <main>
+      {/* =========================================================
+          MAIN BROADCAST STAGE
+         ========================================================= */}
+      <main className="cockpit-main">
+        {prefs.tvMode && (
+          <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "0.5rem" }}>
+            <button type="button" className="btn" onClick={toggleTvMode}>
+              <IconTv size={14} /> Couch-Modus beenden
+            </button>
+          </div>
+        )}
+
         {activeSport === "ski-jumping" ? (
           <SkiJumpingView
+            activeTab={skiTab}
+            onChangeTab={setSkiTab}
             tvDelaySec={prefs.tvDelaySec}
             audioAlertsEnabled={prefs.audioAlertsEnabled}
             tvMode={prefs.tvMode}
           />
         ) : (
           <Formula1View
+            activeTab={f1Tab}
+            onChangeTab={setF1Tab}
             tvDelaySec={prefs.tvDelaySec}
             audioAlertsEnabled={prefs.audioAlertsEnabled}
             tvMode={prefs.tvMode}
           />
         )}
       </main>
+
+      {/* =========================================================
+          MOBILE NATIVE BOTTOM TAB BAR
+         ========================================================= */}
+      <nav className="mobile-bottom-nav" aria-label="Ansichten">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`bottom-nav-item ${activeTabId === item.id ? "active" : ""}`}
+              onClick={() => handleSelectTab(item.id)}
+            >
+              <Icon size={19} />
+              <span>{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* =========================================================
+          SECOND-SCREEN SETTINGS SHEET (TV-Delay, Audio-Alerts, Couch-Modus)
+         ========================================================= */}
+      <AppSheet
+        open={settingsOpen}
+        title="Second-Screen Setup"
+        subtitle="Spoiler-Schutz, Hinweistöne & TV-Ansicht"
+        onClose={() => setSettingsOpen(false)}
+      >
+        <div className="panel">
+          <div className="panel-header" style={{ marginBottom: "0.5rem" }}>
+            <h3 className="panel-title">
+              <IconClock size={15} /> TV-Delay Spoiler-Schutz
+            </h3>
+            <span className="pill blue num">
+              {prefs.tvDelaySec > 0 ? `-${prefs.tvDelaySec}s` : "Echtzeit"}
+            </span>
+          </div>
+          <p className="muted-text" style={{ fontSize: "0.78rem", margin: "0 0 0.75rem", lineHeight: 1.45 }}>
+            Puffert eingehende Live-Updates genau um den Stream-Versatz von Sky, ORF, DAZN oder F1TV.
+          </p>
+          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+            {[0, 15, 25, 35, 45].map((sec) => (
+              <button
+                key={sec}
+                type="button"
+                className={`btn ${prefs.tvDelaySec === sec ? "primary" : ""}`}
+                onClick={() => setTvDelaySec(sec)}
+              >
+                {sec === 0 ? "Echtzeit" : `-${sec}s`}
+              </button>
+            ))}
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={60}
+            step={1}
+            value={prefs.tvDelaySec}
+            onChange={(e) => setTvDelaySec(Number(e.target.value))}
+            style={{ width: "100%" }}
+          />
+        </div>
+
+        <button
+          type="button"
+          className={`sheet-list-item ${prefs.audioAlertsEnabled ? "active" : ""}`}
+          onClick={toggleAudioAlerts}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>Audio-Hinweistöne</div>
+            <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "2px" }}>
+              Dezent bei Favoriten-Start, Safety Car &amp; Boxenstopps
+            </div>
+          </div>
+          <span className={`pill ${prefs.audioAlertsEnabled ? "green" : "muted"}`}>
+            {prefs.audioAlertsEnabled ? "AN" : "AUS"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`sheet-list-item ${prefs.tvMode ? "active" : ""}`}
+          onClick={() => {
+            toggleTvMode();
+            setSettingsOpen(false);
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>Couch- / TV-Modus</div>
+            <div className="muted-text" style={{ fontSize: "0.75rem", marginTop: "2px" }}>
+              Blendet Navigation aus &amp; vergrößert Live-Zahlen
+            </div>
+          </div>
+          <span className={`pill ${prefs.tvMode ? "green" : "muted"}`}>
+            {prefs.tvMode ? "AN" : "AUS"}
+          </span>
+        </button>
+      </AppSheet>
     </div>
   );
 }

@@ -120,40 +120,13 @@ export function TrackMap({
 
   return (
     <div className="panel">
-      <div className="panel-header">
-        <div>
+      <div className="panel-header" style={{ flexDirection: "column", alignItems: "stretch", gap: "0.5rem" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
           <h3 className="panel-title">
             <IconMap size={15} />
-            Trackmap · {mapData?.circuitName ?? "Circuit"}
+            {mapData?.circuitName ?? "Circuit"}
             <span className="pill muted num">R{selectedLap}</span>
-            {pitGhost && (
-              <span className={`pill ${pitGhost.cleanAir ? "green" : "yellow"}`}>
-                Pit-Exit {pitGhost.acronym} → P{pitGhost.rejoinPos ?? "?"} (
-                {pitGhost.cleanAir ? "Clean Air" : "Traffic"})
-              </span>
-            )}
           </h3>
-          <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "0.14rem" }}>
-            {enrichedCars.length} Fahrzeuge · Klick = Fahrer A · Shift+Klick = Fahrer B
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: "0.35rem", alignItems: "center", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className={`btn ${ghostMode !== "off" ? "active-live" : ""}`}
-            style={{ fontSize: "0.73rem", padding: "0.24rem 0.55rem" }}
-            onClick={() =>
-              setGhostMode((m) => (m === "normal" ? "vsc" : m === "vsc" ? "off" : "normal"))
-            }
-            title="Pit-Exit-Ghost umschalten (Normal / VSC / Aus)"
-          >
-            Pit-Ghost:{" "}
-            {ghostMode === "normal"
-              ? `Normal (-${pitLossNormalSec}s)`
-              : ghostMode === "vsc"
-                ? `VSC (-${pitLossVscSec}s)`
-                : "Aus"}
-          </button>
           <span
             className={`pill ${
               trackStatus === "GREEN"
@@ -165,13 +138,45 @@ export function TrackMap({
           >
             {trackStatus}
           </span>
-          <button
-            className="btn"
-            style={{ fontSize: "0.74rem", padding: "0.24rem 0.55rem" }}
-            onClick={() => setShowAllLabels((s) => !s)}
-          >
-            {showAllLabels ? "Nur Top/A/B" : "Alle Kürzel"}
-          </button>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.4rem", flexWrap: "wrap" }}>
+          {pitGhost ? (
+            <span className={`pill ${pitGhost.cleanAir ? "green" : "yellow"}`}>
+              Pit-Exit {pitGhost.acronym} → P{pitGhost.rejoinPos ?? "?"} (
+              {pitGhost.cleanAir ? "Clean Air" : "Traffic"})
+            </span>
+          ) : (
+            <span className="muted-text" style={{ fontSize: "0.73rem" }}>
+              {enrichedCars.length} Fahrzeuge · Klick = A · Shift+Klick = B
+            </span>
+          )}
+
+          <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+            <button
+              type="button"
+              className={`btn ${ghostMode !== "off" ? "active-live" : ""}`}
+              style={{ fontSize: "0.72rem", padding: "0.22rem 0.5rem" }}
+              onClick={() =>
+                setGhostMode((m) => (m === "normal" ? "vsc" : m === "vsc" ? "off" : "normal"))
+              }
+            >
+              Ghost:{" "}
+              {ghostMode === "normal"
+                ? `-${pitLossNormalSec}s`
+                : ghostMode === "vsc"
+                  ? `VSC -${pitLossVscSec}s`
+                  : "Aus"}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ fontSize: "0.72rem", padding: "0.22rem 0.5rem" }}
+              onClick={() => setShowAllLabels((s) => !s)}
+            >
+              {showAllLabels ? "Fokus" : "Alle"}
+            </button>
+          </div>
         </div>
       </div>
 

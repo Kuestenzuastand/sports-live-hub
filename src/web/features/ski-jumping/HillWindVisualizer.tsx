@@ -795,27 +795,20 @@ export function HillWindVisualizer({ data, hill }: Props) {
         </svg>
       </div>
 
-      {/* Windkorridor-Balken + Wind-Trend der letzten Sprünge */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(0, 1.1fr) minmax(0, 1fr)",
-          gap: "0.75rem",
-          marginTop: "0.75rem",
-        }}
-      >
+      {/* Windkorridor-Balken + Wind-Trend (1-spaltig mobil, 2-spaltig desktop) */}
+      <div className="wind-bottom-grid">
         <div className="kpi-box">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span className="kpi-label">Windkorridor (Jury-Fenster)</span>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+            <span className="kpi-label">Windkorridor (Jury)</span>
             <span className={`pill ${inCorridor ? "green" : "red"} num`}>
-              {formatWind(data.windAverageMs)} {inCorridor ? "OK" : "AUSSERHALB"}
+              {formatWind(data.windAverageMs)} {inCorridor ? "OK" : "LIMIT"}
             </span>
           </div>
           <div
             style={{
               position: "relative",
-              height: "14px",
-              background: "#070b14",
+              height: "12px",
+              background: "#050608",
               borderRadius: "999px",
               border: "1px solid var(--border)",
               marginTop: "0.55rem",
@@ -829,9 +822,9 @@ export function HillWindVisualizer({ data, hill }: Props) {
                 width: `${corridorWidth}%`,
                 top: 0,
                 bottom: 0,
-                background: "rgba(34, 197, 94, 0.25)",
-                borderLeft: "1px solid #22c55e",
-                borderRight: "1px solid #22c55e",
+                background: "rgba(0, 210, 122, 0.22)",
+                borderLeft: "1px solid #00d27a",
+                borderRight: "1px solid #00d27a",
               }}
             />
             <div
@@ -841,7 +834,7 @@ export function HillWindVisualizer({ data, hill }: Props) {
                 top: 0,
                 bottom: 0,
                 width: "1px",
-                background: "#64748b",
+                background: "#525c70",
               }}
             />
             <div
@@ -850,9 +843,9 @@ export function HillWindVisualizer({ data, hill }: Props) {
                 left: `calc(${needlePct}% - 4px)`,
                 top: "1px",
                 width: "8px",
-                height: "10px",
+                height: "8px",
                 borderRadius: "999px",
-                background: inCorridor ? "#38bdf8" : "#ef4444",
+                background: inCorridor ? "#00d4ff" : "#ff3b30",
                 boxShadow: "0 0 8px currentColor",
                 transition: "left 0.35s ease",
               }}
@@ -863,21 +856,21 @@ export function HillWindVisualizer({ data, hill }: Props) {
             style={{
               display: "flex",
               justifyContent: "space-between",
-              fontSize: "0.7rem",
+              fontSize: "0.68rem",
               marginTop: "0.3rem",
             }}
           >
-            <span>-2.5 (Rückenwind)</span>
+            <span>-2.5 Rücken</span>
             <span>0.0</span>
-            <span>+2.5 (Aufwind)</span>
+            <span>+2.5 Aufwind</span>
           </div>
         </div>
 
         <div className="kpi-box">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span className="kpi-label">Wind-Verlauf (letzte Sprünge)</span>
-            <span className="muted-text" style={{ fontSize: "0.7rem" }}>
-              Grün = Aufwind · Rot = Rückenwind
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
+            <span className="kpi-label">Wind-Verlauf</span>
+            <span className="muted-text" style={{ fontSize: "0.68rem" }}>
+              Grün = Aufwind · Rot = Rücken
             </span>
           </div>
           <div

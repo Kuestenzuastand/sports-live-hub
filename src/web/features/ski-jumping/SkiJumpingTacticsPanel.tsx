@@ -203,16 +203,16 @@ export function SkiJumpingTacticsPanel({
 
           {gateDelta < 0 ? (
             coach.bonusValidAtToBeat ? (
-              <div className="pill green" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
+              <div className="pill green wrap" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
                 Coach-Bonus gültig · {coach.adjustedToBeatM.toFixed(1)} m &ge; 95% HS ({coach.min95DistanceM.toFixed(1)} m)
               </div>
             ) : (
-              <div className="pill red" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
+              <div className="pill red wrap" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
                 95%-HS-Regel · Mindestens {coach.min95DistanceM.toFixed(1)} m nötig für {fmt(coach.gateBonusPts, 1, true)} Pkt Gate-Bonus
               </div>
             )
           ) : (
-            <div className="pill muted" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
+            <div className="pill muted wrap" style={{ width: "100%", justifyContent: "center", padding: "0.45rem 0.7rem" }}>
               Gate ins Minus schieben (−1 bis −3) für Coach-Request-Simulation
             </div>
           )}
