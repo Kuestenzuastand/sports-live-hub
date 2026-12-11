@@ -142,16 +142,25 @@ function formatFisName(rawHtml: string): string {
   return rest ? `${rest} ${surname}` : surname;
 }
 
+function titleCaseWordList(raw: string): string {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ""))
+    .join(" ");
+}
+
 function formatCommaName(raw: string): string {
   const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
   if (parts.length === 2) {
-    const last = parts[0]
-      .split(/\s+/)
-      .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ""))
-      .join(" ");
-    return `${parts[1]} ${last}`;
+    return `${parts[1]} ${titleCaseWordList(parts[0])}`;
   }
-  return raw.trim();
+  const trimmed = raw.trim();
+  // Einzelnes GROSSBUCHSTABEN-Nachnamen-Feld (z. B. "EMBACHER" -> "Embacher")
+  if (trimmed && trimmed === trimmed.toUpperCase()) {
+    return titleCaseWordList(trimmed);
+  }
+  return trimmed;
 }
 
 export function buildHillWindSensors(
@@ -733,12 +742,17 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
 
   const allPresets = [...presetMap.values()];
 
-  // Events rund um heute (±2 Tage) per live.xml anpingen – auch wenn status noch "finished" oder "upcoming" war
-  const twoDaysMs = 2 * 86_400_000;
+  // Nur Events im aktuellen Live-Zeitfenster (heute bzw. startUtc - 90 Min. bis +6 Std.) per live.xml als LIVE markieren,
+  // damit vorab von der FIS angelegte morgige Dateien nicht fälschlich als LIVE erscheinen!
   const presets = await Promise.all(
     allPresets.map(async (p) => {
-      const evMs = Date.parse(p.startUtc ?? `${p.date}T12:00:00Z`);
-      if (!Number.isFinite(evMs) || Math.abs(evMs - nowMs) > twoDaysMs) return p;
+      const inLiveWindow = p.startUtc
+        ? (() => {
+            const startMs = Date.parse(p.startUtc);
+            return Number.isFinite(startMs) && nowMs >= startMs - 90 * 60_000 && nowMs <= startMs + 6 * 3600_000;
+          })()
+        : p.date === todayStr;
+      if (!inLiveWindow) return p;
       const xmlRes = await fetchFisResource(`/jp-${p.codex}/live.xml`);
       if (!xmlRes.text) return p;
       const { isLiveActive } = parseLiveXmlVersion(xmlRes.text, xmlRes.lastModifiedMs, nowMs);
