@@ -385,7 +385,7 @@ export function parseFollowPdaHtml(html: string): CurrentJumperState | null {
   const jumpsMatch = trimmed.match(/<div[^>]*class="[^"]*col_jumps[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
 
   const name = nameMatch ? formatFisName(nameMatch[1]) : "";
-  if (!name) return null;
+  if (!name || /^(name|jumper|athlete|team)$/i.test(name)) return null;
 
   const statusText =
     light === "green"
@@ -688,21 +688,21 @@ export function extractJudgeScores(
   judgeMeta?: Record<string, { nation?: string }>,
 ): JudgeScoreItem[] {
   if (!rawJudge || typeof rawJudge !== "object") return [];
-  const items: JudgeScoreItem[] = [];
+  const byOrder = new Map<number, JudgeScoreItem>();
   for (const [key, entry] of Object.entries(rawJudge)) {
     if (!entry) continue;
     const order = Number(entry.order ?? key);
     const score = parseNumber(entry.rate);
-    if (!Number.isFinite(order) || score === null) continue;
+    if (!Number.isFinite(order) || order < 1 || order > 5 || score === null) continue;
     const nation = String(judgeMeta?.[String(order)]?.nation ?? "").toUpperCase();
-    items.push({
+    byOrder.set(order, {
       order,
       nation,
       score,
       discarded: Boolean(entry.discard),
     });
   }
-  return items.sort((a, b) => a.order - b.order);
+  return [...byOrder.values()].sort((a, b) => a.order - b.order);
 }
 
 function parseBerkutschiLight(raw: string | null | undefined): StartLightStatus | null {
