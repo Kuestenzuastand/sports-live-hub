@@ -414,15 +414,18 @@ export function HillWindVisualizer({ data, hill }: Props) {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
           {data.isLiveActive ? (
-            <span className="pill live">
-              <span className="pulse-dot" /> Live-Winddaten
+            <span
+              className="pill live"
+              title="Offizielles FIS-Live-Windmittel (FIS veröffentlicht öffentlich nur den gewichteten Mittelwert, keine 5 separaten Einzelsensoren)"
+            >
+              <span className="pulse-dot" /> {isEstimatedSensors ? "FIS-Windmittel · Live" : "Live-Winddaten"}
             </span>
           ) : isEstimatedSensors ? (
             <span
               className="pill muted"
-              title="Offizieller FIS-Windwert des letzten Sprungs"
+              title="Offizielles FIS-Windmittel des letzten Sprungs"
             >
-              FIS-Windwert
+              FIS-Windmittel
             </span>
           ) : (
             <span className="pill green">Einzelsensoren</span>

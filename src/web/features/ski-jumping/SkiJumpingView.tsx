@@ -530,6 +530,21 @@ export function SkiJumpingView({
               <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem", minWidth: 0 }}>
                 <HillWindVisualizer data={data} hill={activeHill} />
 
+                {/* Offizielle FIS Jury- / Ticker-Meldung (z. B. "FINAL ROUND scheduled for 17:16 CET") */}
+                {data.tickerMessages.length > 0 && (
+                  <div
+                    className="alert-toast"
+                    style={{ marginBottom: 0, borderLeftColor: "var(--yellow)" }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                      <span className="pill yellow">Jury / Info</span>
+                      <span style={{ fontSize: "0.8rem", fontWeight: 600 }}>
+                        {data.tickerMessages[0]}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {/* Broadcast Lower-Third (Aktuell am Balken / Führender) */}
                 {data.currentJumper && (
                   <div className="lower-third">

@@ -5,15 +5,23 @@ import {
   parseFollowPdaHtml,
   parseLiveXmlVersion,
   parseResultsPdaHtml,
+  parseStartlistPdaHtml,
 } from "../sports/ski-jumping";
 
 describe("FIS Ski Jumping live parsers", () => {
-  it("parses live.xml version and active flag", () => {
+  it("parses live.xml version, active flag, and Last-Modified freshness", () => {
+    const now = Date.parse("2026-12-11T16:03:18Z");
     const finishedXml =
       '<lt>a:3:{s:4:"live";a:4:{i:0;i:5;i:1;i:2708;i:2;s:2:"jp";i:3;i:1586;}s:5:"round";a:1:{i:0;s:0:"";}s:5:"runno";a:1:{i:0;i:2;}}</lt>';
-    expect(parseLiveXmlVersion(finishedXml)).toEqual({
+    expect(parseLiveXmlVersion(finishedXml, Date.parse("2026-12-04T16:00:00Z"), now)).toEqual({
       version: 2708,
       isLiveActive: false,
+    });
+
+    // Live-Update vor 26 Sekunden (auch bei Flag 5 z. B. in der Pause vor DG 2!)
+    expect(parseLiveXmlVersion(finishedXml, Date.parse("2026-12-11T16:02:52Z"), now)).toEqual({
+      version: 2708,
+      isLiveActive: true,
     });
 
     const activeXml =
@@ -22,6 +30,36 @@ describe("FIS Ski Jumping live parsers", () => {
       version: 3112,
       isLiveActive: true,
     });
+  });
+
+  it("parses FIS Team results-pda-99 and Team startlist bibs (12-1)", () => {
+    const teamHtml = `
+      <ul class="jp team">
+        <li class="tableheader team"><div class="col_rank">Rk</div></li>
+        <li id="re_id_cumul_769" class="AUT">
+          <div class="col_rank">1</div>
+          <div class="col_name col_athlete"><span class="name"><span class="bold"> AUSTRIA</span></span></div>
+          <div class="col_nsa col_flag AUT"><span class="flag-label">AUT</span></div>
+          <div class="col_jumps">4/8</div>
+          <div class="col_points">527.8</div>
+          <div class="col_pointsdiff"></div>
+        </li>
+      </ul>
+    `;
+    const teamRows = parseResultsPdaHtml(teamHtml);
+    expect(teamRows).toHaveLength(1);
+    expect(teamRows[0]).toMatchObject({ rank: 1, name: "Austria", nation: "AUT", totalPts: 527.8 });
+
+    const teamStartlist = `
+      <ul class="jp team">
+        <li class="tableheader">Header</li>
+        <li><div class="col_bib">12-1</div><div class="col_name"><span class="bold">NAZARENKO</span> Svyatoslav</div><span class="flag-label">KAZ</span><div class="col_result">Finished</div></li>
+        <li><div class="col_bib">6-1</div><div class="col_name"><span class="bold">GEIGER</span> Karl</div><span class="flag-label">GER</span><div class="col_result"></div></li>
+      </ul>
+    `;
+    const next = parseStartlistPdaHtml(teamStartlist);
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({ bib: 61, name: "Karl Geiger", nation: "GER" });
   });
 
   it("parses real Wisla results-pda-99 row with speed, wind, gate, judge and total points", () => {

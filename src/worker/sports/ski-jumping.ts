@@ -15,50 +15,83 @@ import { matchHillProfile } from "../../shared/hills";
 
 const FIS_LIVE_BASE = "https://live.fis.novius.net";
 const FIS_LIVE_FALLBACK = "https://live.fis-ski.com";
-const USER_AGENT = "Mozilla/5.0 (compatible; SportsLiveHub/1.0)";
+const BERKUTSCHI_BASE = "https://live.berkutschi.com";
+const USER_AGENT = "Mozilla/5.0 (compatible; SportsLiveHub/1.1)";
 
 const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
   {
-    codex: "0010",
-    label: "Titisee-Neustadt – Herren Einzel (Sa 12.12.)",
+    codex: "0321",
+    label: "Titisee-Neustadt – Herren Team HS142 (Fr 11.12.)",
+    place: "Titisee-Neustadt (GER)",
+    date: "2026-12-11",
+    startUtc: "2026-12-11T15:10:00Z",
+    gender: "m",
+    hillSize: 142,
+    kPoint: 125,
+    status: "upcoming",
+  },
+  {
+    codex: "0019",
+    label: "Titisee-Neustadt – Damen Qualifikation HS142 (Fr 11.12.)",
+    place: "Titisee-Neustadt (GER)",
+    date: "2026-12-11",
+    startUtc: "2026-12-11T10:45:00Z",
+    gender: "l",
+    isQualification: true,
+    hillSize: 142,
+    kPoint: 125,
+    status: "finished",
+  },
+  {
+    codex: "0009",
+    label: "Titisee-Neustadt – Herren Qualifikation HS142 (Sa 12.12.)",
     place: "Titisee-Neustadt (GER)",
     date: "2026-12-12",
+    startUtc: "2026-12-12T09:00:00Z",
+    gender: "m",
+    isQualification: true,
     hillSize: 142,
     kPoint: 125,
     status: "upcoming",
   },
   {
     codex: "0020",
-    label: "Titisee-Neustadt – Damen Einzel (Sa 12.12.)",
+    label: "Titisee-Neustadt – Damen Einzel HS142 (Sa 12.12.)",
     place: "Titisee-Neustadt (GER)",
     date: "2026-12-12",
+    startUtc: "2026-12-12T12:00:00Z",
+    gender: "l",
     hillSize: 142,
     kPoint: 125,
     status: "upcoming",
   },
   {
-    codex: "0321",
-    label: "Titisee-Neustadt – Herren Team (Fr 11.12.)",
+    codex: "0010",
+    label: "Titisee-Neustadt – Herren Einzel HS142 (Sa 12.12.)",
     place: "Titisee-Neustadt (GER)",
-    date: "2026-12-11",
+    date: "2026-12-12",
+    startUtc: "2026-12-12T14:40:00Z",
+    gender: "m",
     hillSize: 142,
     kPoint: 125,
     status: "upcoming",
   },
   {
     codex: "0017",
-    label: "Wisla – Damen Einzel HS134 (Archiv-Telemetrie)",
+    label: "Wisla – Damen Einzel HS134 (Archiv)",
     place: "Wisla (POL)",
     date: "2026-12-04",
+    gender: "l",
     hillSize: 134,
     kPoint: 120,
     status: "finished",
   },
   {
     codex: "0018",
-    label: "Wisla – Damen Einzel 2 HS134 (Archiv-Telemetrie)",
+    label: "Wisla – Damen Einzel 2 HS134 (Archiv)",
     place: "Wisla (POL)",
     date: "2026-12-05",
+    gender: "l",
     hillSize: 134,
     kPoint: 120,
     status: "finished",
@@ -75,12 +108,25 @@ function stripTags(html: string): string {
     .trim();
 }
 
-function parseNumber(val: string | undefined | null): number | null {
+function parseNumber(val: string | number | undefined | null): number | null {
+  if (typeof val === "number") return Number.isFinite(val) ? val : null;
   if (!val) return null;
-  const cleaned = val.replace(/[^\d.,+-]/g, "").replace(",", ".");
+  const cleaned = String(val).replace(/[^\d.,+-]/g, "").replace(",", ".");
   if (!cleaned || cleaned === "-" || cleaned === "+") return null;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
+}
+
+/** Parst sowohl Einzel-Startnummern ("42") als auch Team-Startnummern ("12-1" -> 121) */
+function parseBibNumber(raw: string | number | undefined | null): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const teamMatch = s.match(/^(\d+)\s*-\s*(\d+)$/);
+  if (teamMatch) {
+    return Number(teamMatch[1]) * 10 + Number(teamMatch[2]);
+  }
+  return parseNumber(s);
 }
 
 function formatFisName(rawHtml: string): string {
@@ -94,6 +140,18 @@ function formatFisName(rawHtml: string): string {
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ""))
     .join(" ");
   return rest ? `${rest} ${surname}` : surname;
+}
+
+function formatCommaName(raw: string): string {
+  const parts = raw.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 2) {
+    const last = parts[0]
+      .split(/\s+/)
+      .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ""))
+      .join(" ");
+    return `${parts[1]} ${last}`;
+  }
+  return raw.trim();
 }
 
 export function buildHillWindSensors(
@@ -128,19 +186,35 @@ export function buildHillWindSensors(
   });
 }
 
-export function parseLiveXmlVersion(xmlText: string): {
+/**
+ * Parst FIS live.xml + HTTP Last-Modified Header:
+ * Beispiel: <lt>a:3:{s:4:"live";a:4:{i:0;i:5;i:1;i:1977;i:2;s:2:"jp";i:3;i:42;}...}</lt>
+ * Wichtig: i:0 kann auch während laufender Springen/Durchgangspausen 5 sein – daher
+ * prüfen wir zusätzlich den HTTP `Last-Modified`-Header von live.xml (<= 25 Min. alt = LIVE!).
+ */
+export function parseLiveXmlVersion(
+  xmlText: string,
+  lastModifiedMs?: number | null,
+  nowMs = Date.now(),
+): {
   version: number | null;
   isLiveActive: boolean;
 } {
-  // Beispiel: <lt>a:3:{s:4:"live";a:4:{i:0;i:5;i:1;i:2708;i:2;s:2:"jp";i:3;i:1586;}...}</lt>
   const m = xmlText.match(/s:4:"live";a:\d+:\{i:0;i:(\d+);i:1;i:(\d+);/);
   if (!m) return { version: null, isLiveActive: false };
   const liveFlag = Number(m[1]);
   const version = Number(m[2]);
-  // liveFlag 1..4 = laufender Wettkampf, 5 = beendet
+
+  const isLiveByFlag = liveFlag >= 1 && liveFlag <= 4;
+  const isRecentlyModified =
+    typeof lastModifiedMs === "number" &&
+    Number.isFinite(lastModifiedMs) &&
+    nowMs - lastModifiedMs >= -60_000 &&
+    nowMs - lastModifiedMs <= 25 * 60_000;
+
   return {
     version: Number.isFinite(version) ? version : null,
-    isLiveActive: liveFlag >= 1 && liveFlag <= 4,
+    isLiveActive: isLiveByFlag || isRecentlyModified,
   };
 }
 
@@ -168,7 +242,9 @@ function extractDivByClass(html: string, classNeedle: string): { inner: string; 
 
 export function parseResultsPdaHtml(html: string): SkiJumpingStandingRow[] {
   const rows: SkiJumpingStandingRow[] = [];
+  const isTeamList = /<ul[^>]*class="[^"]*\bteam\b[^"]*"/i.test(html);
   const liMatches = html.matchAll(/<li([^>]*)>([\s\S]*?)<\/li>/gi);
+  let teamIdx = 0;
 
   for (const m of liMatches) {
     const attrs = m[1] || "";
@@ -181,10 +257,42 @@ export function parseResultsPdaHtml(html: string): SkiJumpingStandingRow[] {
     const nameMatch = body.match(/<span[^>]*class="[^"]*name[^"]*"[^>]*>([\s\S]*?)<\/span>\s*<\/div>/i)
       ?? body.match(/<div[^>]*class="[^"]*col_name[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
     const flagMatch = body.match(/<span[^>]*class="[^"]*flag-label[^"]*"[^>]*>(.*?)<\/span>/i);
+    const totalMatch = body.match(/<div[^>]*class="[^"]*col_points(?!diff)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    const diffMatch = body.match(/<div[^>]*class="[^"]*col_pointsdiff[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
 
-    const bib = parseNumber(bibMatch ? stripTags(bibMatch[1]) : null);
     const name = nameMatch ? formatFisName(nameMatch[1]) : "";
-    if (!name || bib === null) continue;
+    if (!name) continue;
+
+    const parsedBib = parseBibNumber(bibMatch ? stripTags(bibMatch[1]) : null);
+    if (parsedBib === null && !isTeamList) continue;
+    teamIdx += 1;
+    const bib = parsedBib ?? teamIdx;
+
+    // Team-Gesamtzeile ohne Einzel-Telemetriespalten
+    if (isTeamList && parsedBib === null) {
+      rows.push({
+        rank: parseNumber(rankMatch ? stripTags(rankMatch[1]) : null),
+        prevRank: null,
+        bib,
+        name,
+        nation: flagMatch ? stripTags(flagMatch[1]) : "",
+        r1Dist: null,
+        r1Pts: null,
+        r1Rank: null,
+        r2Dist: null,
+        r2Pts: null,
+        speedKmh: null,
+        windMs: null,
+        windComp: null,
+        gate: null,
+        gateComp: null,
+        judgePts: null,
+        distPts: null,
+        totalPts: parseNumber(totalMatch ? stripTags(totalMatch[1]) : null),
+        diff: parseNumber(diffMatch ? stripTags(diffMatch[1]) : null),
+      });
+      continue;
+    }
 
     // Round 1 Block (balanciert extrahiert wegen verschachtelter <div>-Tags)
     let r1Dist: number | null = null;
@@ -201,24 +309,16 @@ export function parseResultsPdaHtml(html: string): SkiJumpingStandingRow[] {
       restAfterR1 = body.slice(r1Block.endIndex);
     }
 
-    // Aktueller Durchgang: Speed, Wind, WindComp, Gate, GateComp, JudgePts, DistPts, Dist, RdPts
     const subDivs = [...restAfterR1.matchAll(/<div[^>]*class="([^"]*col_subpoints[^"]*)"[^>]*>([\s\S]*?)<\/div>/gi)];
     const subValues = subDivs.map((x) => ({
       cls: x[1],
       val: parseNumber(stripTags(x[2])),
     }));
 
-    // Total & Diff
-    const totalMatch = body.match(/<div[^>]*class="[^"]*col_points(?!diff)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-    const diffMatch = body.match(/<div[^>]*class="[^"]*col_pointsdiff[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-
-    // Prüfen, ob Dist/RdPts über explizite Klassen markiert sind
     const distItem = subValues.find((x) => /col_rounddistance/i.test(x.cls));
     const rdPtsItem = subValues.find((x) => /col_roundpoints/i.test(x.cls));
     const distPtsItem = subValues.find((x) => /distance_points/i.test(x.cls));
 
-    // Standard-Spaltenreihenfolge im FIS Live-Ticker:
-    // 0: Speed, 1: Wind, 2: WindComp, 3: Gate, 4: GateComp, 5: J.Pts, 6: D.Pts, 7: Dist, 8: RdPts
     const speedKmh = subValues[0]?.val ?? null;
     const windMs = subValues[1]?.val ?? null;
     const windComp = subValues[2]?.val ?? null;
@@ -262,9 +362,9 @@ export function parseFollowPdaHtml(html: string): CurrentJumperState | null {
   if (!trimmed) return null;
 
   let light: StartLightStatus = "idle";
-  if (/bib_green/i.test(trimmed)) light = "green";
-  else if (/bib_yellow/i.test(trimmed)) light = "yellow";
-  else if (/bib_red/i.test(trimmed)) light = "red";
+  if (/bib_green|startlight\s+green/i.test(trimmed)) light = "green";
+  else if (/bib_yellow|startlight\s+yellow/i.test(trimmed)) light = "yellow";
+  else if (/bib_red|startlight\s+red/i.test(trimmed)) light = "red";
 
   const bibMatch = trimmed.match(/<div[^>]*class="[^"]*col_bib[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
   const nameMatch = trimmed.match(/<div[^>]*class="[^"]*(?:col_jumper|col_name)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
@@ -286,7 +386,7 @@ export function parseFollowPdaHtml(html: string): CurrentJumperState | null {
           : "Auf dem Balken";
 
   return {
-    bib: parseNumber(bibMatch ? stripTags(bibMatch[1]) : null),
+    bib: parseBibNumber(bibMatch ? stripTags(bibMatch[1]) : null),
     name,
     nation: flagMatch ? stripTags(flagMatch[1]) : "",
     light,
@@ -307,10 +407,13 @@ export function parseStartlistPdaHtml(html: string): NextJumperItem[] {
   for (const m of liMatches) {
     if (/tableheader/i.test(m[1] || "")) continue;
     const body = m[2] || "";
+    const statusMatch = body.match(/<div[^>]*class="[^"]*col_result[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+    if (statusMatch && /finished|dns|dsq/i.test(stripTags(statusMatch[1]))) continue;
+
     const bibMatch = body.match(/<div[^>]*class="[^"]*col_bib[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
     const nameMatch = body.match(/<div[^>]*class="[^"]*col_name[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
     const flagMatch = body.match(/<span[^>]*class="[^"]*flag-label[^"]*"[^>]*>(.*?)<\/span>/i);
-    const bib = parseNumber(bibMatch ? stripTags(bibMatch[1]) : null);
+    const bib = parseBibNumber(bibMatch ? stripTags(bibMatch[1]) : null);
     const name = nameMatch ? formatFisName(nameMatch[1]) : "";
     if (!name || bib === null) continue;
     list.push({
@@ -324,7 +427,7 @@ export function parseStartlistPdaHtml(html: string): NextJumperItem[] {
   return list;
 }
 
-async function fetchFisText(path: string): Promise<string> {
+async function fetchFisResource(path: string): Promise<{ text: string; lastModifiedMs: number | null }> {
   for (const base of [FIS_LIVE_BASE, FIS_LIVE_FALLBACK]) {
     const url = `${base}${path}`;
     try {
@@ -335,14 +438,201 @@ async function fetchFisText(path: string): Promise<string> {
         },
       });
       if (resp.ok) {
-        return await resp.text();
+        const lm = resp.headers.get("last-modified");
+        const parsedLm = lm ? Date.parse(lm) : NaN;
+        return {
+          text: await resp.text(),
+          lastModifiedMs: Number.isFinite(parsedLm) ? parsedLm : null,
+        };
       }
-      console.warn(JSON.stringify({ level: "warn", fisUrl: url, status: resp.status }));
-    } catch (err) {
-      console.error(JSON.stringify({ level: "error", fisUrl: url, error: String(err) }));
+    } catch {
+      // Fallback auf zweiten Server
     }
   }
-  return "";
+  return { text: "", lastModifiedMs: null };
+}
+
+async function fetchFisText(path: string): Promise<string> {
+  const res = await fetchFisResource(path);
+  return res.text;
+}
+
+/* =========================================================
+   BERKUTSCHI LIVE JSON ADAPTER (Offizieller Live-Feed inkl. Team-Einzelwerte,
+   aktuellem Springer, Wind, Gate, To-Beat dtb1 & Startliste!)
+   ========================================================= */
+interface BerkutschiJumperResult {
+  bib?: string | number;
+  name?: string;
+  nation?: string;
+  length1?: number | null;
+  length2?: number | null;
+  points1?: number | null;
+  points2?: number | null;
+  total?: number | null;
+  speed?: string | number | null;
+  final_rank?: number | null;
+}
+
+interface BerkutschiTeamRow {
+  total?: number | null;
+  nation?: string;
+  bib?: number;
+  final_rank?: number | null;
+  results?: BerkutschiJumperResult[];
+}
+
+interface BerkutschiEventPayload {
+  data?: {
+    status?: string | null;
+    available_states?: string[];
+    messages?: Array<{ text?: string; timestamp?: string }>;
+    startlist?: {
+      runno?: string | number;
+      jumpers?: Array<{
+        bib?: string | number;
+        lastname?: string;
+        firstname?: string | null;
+        nat?: string;
+      }>;
+    };
+    current?: {
+      bib?: string | number;
+      lastname?: string;
+      firstname?: string | null;
+      nat?: string;
+      gate?: number | string | null;
+      gatesnumber?: string | number | null;
+      gatecomp?: number | null;
+      dtb1?: number | null;
+      wind?: { wind?: number | null; compensation?: number | null } | null;
+      speed?: { speed?: string | number | null } | null;
+      length?: { length?: number | null; points?: number | null } | null;
+      judgetotal?: { points?: number | null } | null;
+      cumul?: { points?: number | null; rank?: number | null } | null;
+    } | null;
+    next?: {
+      bib?: string | number;
+      lastname?: string;
+      firstname?: string | null;
+      nat?: string;
+    } | null;
+    results?: Array<BerkutschiJumperResult | BerkutschiTeamRow>;
+  };
+  event?: {
+    fiscodex?: string | number;
+    team?: number;
+    hill?: {
+      name?: string;
+      hill_size?: string | number;
+      point_k?: string | number;
+      location?: { name?: string; nation?: { shortname?: string } };
+    };
+  } | null;
+}
+
+async function fetchBerkutschiJson<T>(path: string): Promise<T | null> {
+  try {
+    const resp = await fetch(`${BERKUTSCHI_BASE}${path}`, {
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "application/json",
+      },
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function buildRowsFromBerkutschi(
+  rawResults: Array<BerkutschiJumperResult | BerkutschiTeamRow>,
+): SkiJumpingStandingRow[] {
+  if (!Array.isArray(rawResults) || rawResults.length === 0) return [];
+
+  // Prüfen ob Team-Struktur (jeder Eintrag hat `results: [...]` mit den 4 Team-Springern)
+  const first = rawResults[0] as BerkutschiTeamRow;
+  if (Array.isArray(first.results)) {
+    const flat: SkiJumpingStandingRow[] = [];
+    for (const team of rawResults as BerkutschiTeamRow[]) {
+      const nat = String(team.nation ?? "").toUpperCase();
+      for (const j of team.results ?? []) {
+        const bib = parseBibNumber(j.bib) ?? flat.length + 1;
+        const name = formatCommaName(String(j.name ?? ""));
+        if (!name) continue;
+        flat.push({
+          rank: null,
+          prevRank: null,
+          bib,
+          name,
+          nation: nat,
+          r1Dist: parseNumber(j.length1),
+          r1Pts: parseNumber(j.points1 ?? j.total),
+          r1Rank: null,
+          r2Dist: parseNumber(j.length2),
+          r2Pts: parseNumber(j.points2),
+          speedKmh: parseNumber(j.speed),
+          windMs: null,
+          windComp: null,
+          gate: null,
+          gateComp: null,
+          judgePts: null,
+          distPts: null,
+          totalPts: parseNumber(j.total),
+          diff: null,
+        });
+      }
+    }
+    // Nach Einzelpunkten sortieren, damit auch bei Team-Events eine aussagekräftige Einzel-Rangliste + Team-Wertung entsteht!
+    flat.sort((a, b) => (b.totalPts ?? -1) - (a.totalPts ?? -1));
+    const leaderPts = flat[0]?.totalPts ?? null;
+    return flat.map((row, idx) => ({
+      ...row,
+      rank: row.totalPts !== null ? idx + 1 : null,
+      diff:
+        leaderPts !== null && row.totalPts !== null
+          ? Number((row.totalPts - leaderPts).toFixed(1))
+          : null,
+    }));
+  }
+
+  // Einzel-Struktur
+  const ind: SkiJumpingStandingRow[] = [];
+  for (const r of rawResults as BerkutschiJumperResult[]) {
+    const bib = parseBibNumber(r.bib);
+    const name = formatCommaName(String(r.name ?? ""));
+    if (!name || bib === null) continue;
+    ind.push({
+      rank: parseNumber(r.final_rank),
+      prevRank: null,
+      bib,
+      name,
+      nation: String(r.nation ?? "").toUpperCase(),
+      r1Dist: parseNumber(r.length1),
+      r1Pts: parseNumber(r.points1),
+      r1Rank: null,
+      r2Dist: parseNumber(r.length2),
+      r2Pts: parseNumber(r.points2),
+      speedKmh: parseNumber(r.speed),
+      windMs: null,
+      windComp: null,
+      gate: null,
+      gateComp: null,
+      judgePts: null,
+      distPts: null,
+      totalPts: parseNumber(r.total),
+      diff: null,
+    });
+  }
+  const leaderPts = ind[0]?.totalPts ?? null;
+  return ind.map((row) => ({
+    ...row,
+    diff:
+      leaderPts !== null && row.totalPts !== null
+        ? Number((row.totalPts - leaderPts).toFixed(1))
+        : null,
+  }));
 }
 
 interface RawCalendarScheduleItem {
@@ -406,7 +696,6 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
   const nowMs = Date.now();
   const todayStr = new Date(nowMs).toISOString().slice(0, 10);
 
-  // Nächstes anstehendes Springen für den Live-Countdown bestimmen
   const nextUpcoming =
     schedule.find((s) => {
       if (s.hasResults) return false;
@@ -414,7 +703,6 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
       return s.date >= todayStr;
     }) ?? null;
 
-  // Dynamische Preset-Liste aus dem gesamten Saison-Kalender (alle Events mit Codex) + Wisla-Archiv
   const presetMap = new Map<string, SkiJumpingPresetEvent>();
   for (const s of schedule) {
     if (!s.codex) continue;
@@ -437,7 +725,6 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
     });
   }
 
-  // Fallback/Archiv-Presets ergänzen, falls noch nicht enthalten
   for (const p of PRESET_EVENTS) {
     if (!presetMap.has(p.codex)) {
       presetMap.set(p.codex, p);
@@ -446,21 +733,19 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
 
   const allPresets = [...presetMap.values()];
 
-  // Nur Events rund um heute (±2 Tage) per live.xml anpingen, um laufende Springen sofort als LIVE zu markieren
+  // Events rund um heute (±2 Tage) per live.xml anpingen – auch wenn status noch "finished" oder "upcoming" war
   const twoDaysMs = 2 * 86_400_000;
   const presets = await Promise.all(
     allPresets.map(async (p) => {
-      if (p.status !== "upcoming") return p;
       const evMs = Date.parse(p.startUtc ?? `${p.date}T12:00:00Z`);
       if (!Number.isFinite(evMs) || Math.abs(evMs - nowMs) > twoDaysMs) return p;
-      const xml = await fetchFisText(`/jp-${p.codex}/live.xml`);
-      if (!xml) return p;
-      const { isLiveActive } = parseLiveXmlVersion(xml);
+      const xmlRes = await fetchFisResource(`/jp-${p.codex}/live.xml`);
+      if (!xmlRes.text) return p;
+      const { isLiveActive } = parseLiveXmlVersion(xmlRes.text, xmlRes.lastModifiedMs, nowMs);
       return isLiveActive ? { ...p, status: "live" as const } : p;
     }),
   );
 
-  // Sortierung: LIVE ganz oben, dann anstehende chronologisch, dann beendete (neueste zuerst)
   presets.sort((a, b) => {
     const order = { live: 0, upcoming: 1, finished: 2 };
     if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
@@ -479,31 +764,113 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
 
 export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingLivePayload> {
   const codex = codexRaw.replace(/[^\d]/g, "").padStart(4, "0");
+  const codexNumStr = String(Number(codex)); // Berkutschi nutzt Codex ohne führende Nullen (z.B. "321", "19")
   const basePath = `/jp-${codex}`;
 
-  const [liveXml, eventPlace, eventTitle, roundHeader, followHtml, resultsHtml, startlistHtml, msgHtml] =
-    await Promise.all([
-      fetchFisText(`${basePath}/live.xml`),
-      fetchFisText(`${basePath}/event-place.htm`),
-      fetchFisText(`${basePath}/event-title.htm`),
-      fetchFisText(`${basePath}/round-header.htm`),
-      fetchFisText(`${basePath}/follow-pda.htm`),
-      fetchFisText(`${basePath}/results-pda-99.htm`),
-      fetchFisText(`${basePath}/startlist-pda.htm`),
-      fetchFisText(`${basePath}/msg-pda.htm`),
-    ]);
+  // Parallel FIS Live + Berkutschi Live JSON laden (beide sehr leicht & schnell!)
+  const [
+    liveXmlRes,
+    eventPlace,
+    eventTitle,
+    roundHeader,
+    followHtml,
+    resultsHtml,
+    startlistHtml,
+    msgHtml,
+    bkEvent,
+  ] = await Promise.all([
+    fetchFisResource(`${basePath}/live.xml`),
+    fetchFisText(`${basePath}/event-place.htm`),
+    fetchFisText(`${basePath}/event-title.htm`),
+    fetchFisText(`${basePath}/round-header.htm`),
+    fetchFisText(`${basePath}/follow-pda.htm`),
+    fetchFisText(`${basePath}/results-pda-99.htm`),
+    fetchFisText(`${basePath}/startlist-pda.htm`),
+    fetchFisText(`${basePath}/msg-pda.htm`),
+    fetchBerkutschiJson<BerkutschiEventPayload>(`/events/${codexNumStr}.json`),
+  ]);
 
-  const { version, isLiveActive } = parseLiveXmlVersion(liveXml);
-  const standings = parseResultsPdaHtml(resultsHtml);
-  const startlist = parseStartlistPdaHtml(startlistHtml);
+  const { version, isLiveActive: xmlLive } = parseLiveXmlVersion(
+    liveXmlRes.text,
+    liveXmlRes.lastModifiedMs,
+  );
+  const isTeamFis = /<ul[^>]*class="[^"]*\bteam\b[^"]*"/i.test(resultsHtml);
+  let standings = parseResultsPdaHtml(resultsHtml);
+  const startlistFis = parseStartlistPdaHtml(startlistHtml);
   let currentJumper = parseFollowPdaHtml(followHtml);
+
+  // Bei Team-Events (oder wenn FIS results leer sind): Einzel-Telemetrie aus Berkutschi holen!
+  if (isTeamFis || standings.length === 0) {
+    let bkRows = bkEvent?.data?.results ?? [];
+    if (bkRows.length === 0 && bkEvent?.data?.available_states?.length) {
+      // Wenn gerade Pause vor DG 2 ist (status=r2, results=[]), hole DG 1 Ergebnisse!
+      const fallbackRound = bkEvent.data.available_states.includes("r1")
+        ? "r1"
+        : bkEvent.data.available_states[0];
+      const fetched = await fetchBerkutschiJson<Array<BerkutschiJumperResult | BerkutschiTeamRow>>(
+        `/events/${codexNumStr}/results.json?round=${encodeURIComponent(fallbackRound)}`,
+      );
+      if (fetched && fetched.length > 0) {
+        bkRows = fetched;
+      }
+    }
+    const parsedBk = buildRowsFromBerkutschi(bkRows);
+    if (parsedBk.length > 0) {
+      standings = parsedBk;
+    }
+  }
+
+  // Aktuellen Springer aus Berkutschi ergänzen/befüllen (inkl. Wind, WindComp, Gate, Speed, To-Beat dtb1!)
+  const bkCur = bkEvent?.data?.current ?? null;
+  if (bkCur) {
+    const bkName = [bkCur.firstname, bkCur.lastname ? formatCommaName(bkCur.lastname) : ""]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    const bkWind = parseNumber(bkCur.wind?.wind);
+    const bkWindComp = parseNumber(bkCur.wind?.compensation);
+    const bkSpeed = parseNumber(bkCur.speed?.speed);
+    const bkGate = parseNumber(bkCur.gate ?? bkCur.gatesnumber);
+    const bkToBeat = parseNumber(bkCur.dtb1);
+    const bkDist = parseNumber(bkCur.length?.length);
+
+    if (currentJumper) {
+      if (currentJumper.windMs === null) currentJumper.windMs = bkWind;
+      if (currentJumper.windComp === null) currentJumper.windComp = bkWindComp;
+      if (currentJumper.speedKmh === null) currentJumper.speedKmh = bkSpeed;
+      if (currentJumper.gate === null) currentJumper.gate = bkGate;
+      if (currentJumper.toBeatMeters === null) currentJumper.toBeatMeters = bkToBeat ?? bkDist;
+      if (currentJumper.lastDistM === null) currentJumper.lastDistM = bkDist;
+    } else if (bkName) {
+      currentJumper = {
+        bib: parseBibNumber(bkCur.bib),
+        name: bkName,
+        nation: String(bkCur.nat ?? "").toUpperCase(),
+        light: xmlLive ? "yellow" : "idle",
+        gate: bkGate,
+        toBeatMeters: bkToBeat ?? bkDist,
+        windMs: bkWind,
+        windComp: bkWindComp,
+        speedKmh: bkSpeed,
+        currentRank: parseNumber(bkCur.cumul?.rank),
+        lastDistM: bkDist,
+        statusText: xmlLive
+          ? "Live-Referenz (letzter / aktueller Springer)"
+          : "Letzter gewerteter Sprung",
+      };
+    }
+  }
+
+  const isLiveActive = xmlLive || Boolean(followHtml.trim());
 
   const preset = PRESET_EVENTS.find((p) => p.codex === codex);
   const hsMatch = eventTitle.match(/HS\s*(\d{2,3})/i);
-  const hillSize = hsMatch ? Number(hsMatch[1]) : preset?.hillSize ?? 134;
-  const kPoint = preset?.kPoint ?? Math.round(hillSize * 0.89);
+  const bkHs = parseNumber(bkEvent?.event?.hill?.hill_size);
+  const bkK = parseNumber(bkEvent?.event?.hill?.point_k);
+  const hillSize = hsMatch ? Number(hsMatch[1]) : bkHs ?? preset?.hillSize ?? 134;
+  const kPoint = bkK ?? preset?.kPoint ?? Math.round(hillSize * 0.89);
 
-  // Wind-Historie aus den letzten Sprüngen (nach höchster Startnummer / zuletzt gesprungen)
+  // Wind-Historie aus den letzten Sprüngen (FIS Standings + aktueller Berkutschi-Wind)
   const windHistory: WindHistoryPoint[] = standings
     .filter((r) => r.windMs !== null)
     .slice(0, 12)
@@ -516,9 +883,19 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
       distanceM: r.r2Dist ?? r.r1Dist,
     }));
 
-  const latestWindMs = windHistory[0]?.windMs ?? null;
+  if (windHistory.length === 0 && currentJumper && currentJumper.windMs !== null) {
+    windHistory.push({
+      bib: currentJumper.bib ?? 0,
+      name: currentJumper.name,
+      nation: currentJumper.nation,
+      windMs: currentJumper.windMs,
+      windComp: currentJumper.windComp ?? 0,
+      distanceM: currentJumper.lastDistM,
+    });
+  }
 
-  // Wenn das Rennen beendet ist und kein aktiver follow-pda existiert, Führende(n) als Referenz anzeigen
+  const latestWindMs = currentJumper?.windMs ?? windHistory[0]?.windMs ?? null;
+
   if (!currentJumper && standings.length > 0) {
     const leader = standings[0];
     currentJumper = {
@@ -539,34 +916,62 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     currentJumper.windMs = latestWindMs;
   }
 
-  // Nächste Springer ermitteln (die noch nicht in results sind oder laut Startliste folgen)
+  // Startliste für "Als Nächstes": Berkutschi Startliste (bei DG 2 / Team topaktuell!) + FIS Startliste
+  const bkStartJumpers: NextJumperItem[] = (bkEvent?.data?.startlist?.jumpers ?? [])
+    .filter((j) => Boolean(j.firstname && j.lastname)) // Team-Headerzeilen (firstname: null) ausfiltern
+    .map((j) => ({
+      bib: parseBibNumber(j.bib) ?? 0,
+      name: `${j.firstname} ${formatCommaName(String(j.lastname ?? ""))}`.trim(),
+      nation: String(j.nat ?? "").toUpperCase(),
+      currentRank: null,
+      r1Points: null,
+    }));
+
   const jumpedBibs = new Set(
-    standings.filter((s) => (s.r2Dist ?? s.r1Dist) !== null).map((s) => s.bib),
+    standings
+      .filter((s) => {
+        const isRound2 =
+          /2|final/i.test(roundHeader) || bkEvent?.data?.status === "r2";
+        return isRound2 ? s.r2Dist !== null : s.r1Dist !== null;
+      })
+      .map((s) => s.bib),
   );
-  const nextJumpers = startlist
+
+  const combinedStartlist = bkStartJumpers.length > 0 ? bkStartJumpers : startlistFis;
+  const nextJumpers = combinedStartlist
     .filter((item) => !jumpedBibs.has(item.bib) && item.bib !== currentJumper?.bib)
     .slice(0, 60);
 
-  const tickerMessages = msgHtml
-    ? [stripTags(msgHtml)].filter(Boolean)
-    : [];
+  // Ticker-Meldungen (FIS msg-pda + Berkutschi messages, z. B. "FINAL ROUND scheduled for 17:16 CET")
+  const tickerSet = new Set<string>();
+  const fisMsg = msgHtml ? stripTags(msgHtml) : "";
+  if (fisMsg) tickerSet.add(fisMsg);
+  for (const m of bkEvent?.data?.messages ?? []) {
+    if (m.text) tickerSet.add(m.text.trim());
+  }
+
+  const bkPlace = bkEvent?.event?.hill?.location?.name
+    ? `${bkEvent.event.hill.location.name}${bkEvent.event.hill.location.nation?.shortname ? ` (${bkEvent.event.hill.location.nation.shortname.toUpperCase()})` : ""}`
+    : "";
 
   return {
     codex,
-    eventPlace: stripTags(eventPlace) || preset?.place || `FIS Event jp-${codex}`,
+    eventPlace: stripTags(eventPlace) || bkPlace || preset?.place || `FIS Event jp-${codex}`,
     eventTitle: stripTags(eventTitle) || preset?.label || "FIS Ski Jumping",
-    roundHeader: stripTags(roundHeader).replace(/^-\s*/, "") || (isLiveActive ? "Live" : "Ergebnis"),
+    roundHeader:
+      stripTags(roundHeader).replace(/^-\s*/, "") ||
+      (bkEvent?.data?.status === "r2" ? "Final Round" : isLiveActive ? "Live" : "Ergebnis"),
     hillSize,
     kPoint,
     liveVersion: version,
     isLiveActive,
-    tickerMessages,
+    tickerMessages: [...tickerSet],
     currentJumper,
     nextJumpers,
-    windAverageMs: currentJumper?.windMs ?? latestWindMs,
+    windAverageMs: latestWindMs,
     windCorridorMinMs: -1.5,
     windCorridorMaxMs: 2.0,
-    windSensors: buildHillWindSensors(currentJumper?.windMs ?? latestWindMs),
+    windSensors: buildHillWindSensors(latestWindMs),
     windHistory,
     standings,
     fetchedAt: new Date().toISOString(),
