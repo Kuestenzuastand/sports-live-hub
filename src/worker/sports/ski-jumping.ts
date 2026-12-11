@@ -377,15 +377,68 @@ export function parseFollowPdaHtml(html: string): CurrentJumperState | null {
   else if (/bib_yellow|startlight\s+yellow/i.test(trimmed)) light = "yellow";
   else if (/bib_red|startlight\s+red/i.test(trimmed)) light = "red";
 
-  const bibMatch = trimmed.match(/<div[^>]*class="[^"]*col_bib[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-  const nameMatch = trimmed.match(/<div[^>]*class="[^"]*(?:col_jumper|col_name)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-  const flagMatch = trimmed.match(/<span[^>]*class="[^"]*flag-label[^"]*"[^>]*>(.*?)<\/span>/i);
-  const gateMatch = trimmed.match(/<div[^>]*class="[^"]*col_gate[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-  const toBeatMatch = trimmed.match(/<div[^>]*class="[^"]*col_tobeat[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
-  const jumpsMatch = trimmed.match(/<div[^>]*class="[^"]*col_jumps[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  // 1. Echten aktuellen Springer aus <div class="currentcontent" id="currentresult"> extrahieren
+  //    (Header-Zeile <ul class="currentheader"> mit "Bib"/"Name" und "Next"-Zeile überspringen!)
+  let activeChunk = trimmed;
+  const currentBlock = extractDivByClass(trimmed, "currentcontent");
+  if (currentBlock) {
+    const liList = [...currentBlock.inner.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)].map((m) => m[1]);
+    // Der aktuelle Springer trägt das Skispringer-SVG in col_next (nicht "Next" und nicht "To beat")
+    const currentLi =
+      liList.find((li) => /col_athlete/i.test(li) && /<svg/i.test(li)) ??
+      liList.find((li) => /col_athlete/i.test(li) && !/<div[^>]*class="[^"]*col_next[^"]*"[^>]*>\s*Next\s*<\/div>/i.test(li)) ??
+      liList.find((li) => /col_athlete/i.test(li));
+    if (currentLi) {
+      activeChunk = currentLi;
+    }
+  }
+
+  const bibMatch = activeChunk.match(/<div[^>]*class="[^"]*col_bib[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  const nameMatch =
+    activeChunk.match(/<div[^>]*class="[^"]*(?:col_jumper|col_name)[^"]*"[^>]*>([\s\S]*?)<\/div>/i) ??
+    activeChunk.match(/<span[^>]*class="[^"]*name[^"]*"[^>]*>([\s\S]*?)<\/span>\s*<\/div>/i);
+  const flagMatch = activeChunk.match(/<span[^>]*class="[^"]*flag-label[^"]*"[^>]*>(.*?)<\/span>/i);
 
   const name = nameMatch ? formatFisName(nameMatch[1]) : "";
   if (!name || /^(name|jumper|athlete|team)$/i.test(name)) return null;
+
+  // 2. To-Beat & Gate aus dem gesamten follow-pda Block lesen (Header "Gate" überspringen!)
+  const toBeatMatch = trimmed.match(/<div[^>]*class="[^"]*col_tobeat[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  const jumpsMatch = activeChunk.match(/<div[^>]*class="[^"]*(?:col_rounddistance|col_jumps)[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+
+  // 3. Live-Telemetrie (Speed, Wind, Gate, W./G. Comp, Dist) aus dem ersten "subresult"-Block extrahieren
+  let speedKmh: number | null = null;
+  let windMs: number | null = null;
+  let gate: number | null = null;
+  let windComp: number | null = null;
+  let subDist: number | null = null;
+
+  const subResultBlock = extractDivByClass(trimmed, "subresult");
+  if (subResultBlock) {
+    const subVals = [...subResultBlock.inner.matchAll(/<div[^>]*class="[^"]*col_subpoints[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)]
+      .map((m) => stripTags(m[1]));
+    if (subVals.length >= 4) {
+      speedKmh = parseNumber(subVals[0]);
+      windMs = parseNumber(subVals[1]);
+      gate = parseNumber(subVals[2]);
+      // Format z. B. "7.0/0.0" -> erster Wert ist Wind-Comp
+      const compParts = subVals[3].split("/");
+      windComp = parseNumber(compParts[0]);
+      subDist = parseNumber(subVals[4]);
+    }
+  }
+
+  if (gate === null) {
+    // Fallback für einfachere follow-pda Layouts (ohne Header-Span)
+    const gateMatches = [...trimmed.matchAll(/<div[^>]*class="[^"]*col_gate[^"]*"[^>]*>([\s\S]*?)<\/div>/gi)];
+    for (const gm of gateMatches) {
+      const g = parseNumber(stripTags(gm[1]));
+      if (g !== null) {
+        gate = g;
+        break;
+      }
+    }
+  }
 
   const statusText =
     light === "green"
@@ -401,13 +454,13 @@ export function parseFollowPdaHtml(html: string): CurrentJumperState | null {
     name,
     nation: flagMatch ? stripTags(flagMatch[1]) : "",
     light,
-    gate: parseNumber(gateMatch ? stripTags(gateMatch[1]) : null),
+    gate,
     toBeatMeters: parseNumber(toBeatMatch ? stripTags(toBeatMatch[1]) : null),
-    windMs: null,
-    windComp: null,
-    speedKmh: null,
+    windMs,
+    windComp,
+    speedKmh,
     currentRank: null,
-    lastDistM: parseNumber(jumpsMatch ? stripTags(jumpsMatch[1]) : null),
+    lastDistM: subDist ?? parseNumber(jumpsMatch ? stripTags(jumpsMatch[1]) : null),
     statusText,
   };
 }

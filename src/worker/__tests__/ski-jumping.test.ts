@@ -150,6 +150,34 @@ describe("FIS Ski Jumping live parsers", () => {
     expect(state?.nation).toBe("AUT");
     expect(state?.gate).toBe(15);
     expect(state?.toBeatMeters).toBe(136.5);
+
+    // Echtes Live-FIS follow-pda.htm mit Header ("Name"), Next-Zeile und aktuellem Springer (SVG) + subresult
+    const realLiveFollow = `
+      <ul class="currentheader run2"><li class="next"><div class="col_bib"><span class="header">Bib</span></div><div class="col_name"><span class="header">Name</span></div></li></ul>
+      <div class="currentcontent" id="currentresult">
+        <ul>
+          <li class="next USA"><div class="col_next">Next</div><div class="col_bib">9-2</div><div class="col_name col_athlete"><span class="name"><span class="bold">BICKNER</span> Kevin</span></div><span class="flag-label">USA</span></li>
+          <li class="next SLO"><div class="col_next"><svg></svg></div><div class="col_bib">4-2</div><div class="col_name col_athlete"><span class="name"><span class="bold">SIMNIC</span> Urban</span></div><span class="flag-label">SLO</span></li>
+          <li class="next"><div class="col_next">To beat</div><div class="col_tobeat">120.0</div><div class="startlight red"></div></li>
+        </ul>
+      </div>
+      <div class="currentcontent subresult SLO">
+        <ul><li><div class="col_subpoints">90.0</div><div class="col_subpoints">-0.43</div><div class="col_subpoints col_gate">9</div><div class="col_subpoints col_comp">7.0/0.0</div><div class="col_subpoints">126.5</div></li></ul>
+      </div>
+    `;
+    const liveState = parseFollowPdaHtml(realLiveFollow);
+    expect(liveState).toMatchObject({
+      bib: 42,
+      name: "Urban Simnic",
+      nation: "SLO",
+      light: "red",
+      gate: 9,
+      toBeatMeters: 120.0,
+      speedKmh: 90.0,
+      windMs: -0.43,
+      windComp: 7.0,
+      lastDistM: 126.5,
+    });
   });
 
   it("builds 5 hill wind sensors with direction classification", () => {
