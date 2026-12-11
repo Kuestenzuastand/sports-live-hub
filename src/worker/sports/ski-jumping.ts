@@ -1091,7 +1091,7 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
       if (currentJumper.windComp === null) currentJumper.windComp = bkWindComp;
       if (currentJumper.speedKmh === null) currentJumper.speedKmh = bkSpeed;
       if (currentJumper.gate === null) currentJumper.gate = bkGate;
-      if (currentJumper.toBeatMeters === null) currentJumper.toBeatMeters = bkToBeat ?? bkDist;
+      if (currentJumper.toBeatMeters === null) currentJumper.toBeatMeters = bkToBeat;
       if (currentJumper.lastDistM === null) currentJumper.lastDistM = bkDist;
       if (bkJudges.length > 0) currentJumper.judgeScores = bkJudges;
       if (bkJudgeTotal !== null) currentJumper.judgeTotalPts = bkJudgeTotal;
@@ -1103,7 +1103,7 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
         nation: String(bkCur.nat ?? "").toUpperCase(),
         light: resolvedLight,
         gate: bkGate,
-        toBeatMeters: bkToBeat ?? bkDist,
+        toBeatMeters: bkToBeat,
         windMs: bkWind,
         windComp: bkWindComp,
         speedKmh: bkSpeed,
@@ -1166,7 +1166,7 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
       nation: leader.nation,
       light: "idle",
       gate: leader.gate,
-      toBeatMeters: leader.r2Dist ?? leader.r1Dist,
+      toBeatMeters: null,
       windMs: leader.windMs,
       windComp: leader.windComp,
       speedKmh: leader.speedKmh,

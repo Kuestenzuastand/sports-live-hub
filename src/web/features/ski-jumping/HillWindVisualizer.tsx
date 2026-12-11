@@ -327,7 +327,10 @@ export function HillWindVisualizer({ data, hill }: Props) {
   const jumper = data.currentJumper;
   const hillSize = hill.hillSize || data.hillSize || 134;
   const kPoint = hill.kPoint || data.kPoint || Math.round(hillSize * 0.89);
-  const toBeat = jumper?.toBeatMeters ?? kPoint + 6;
+  const toBeatM = jumper?.toBeatMeters ?? null;
+  const jumpedM = jumper?.lastDistM ?? null;
+  const deltaVsToBeat =
+    jumpedM !== null && toBeatM !== null ? Number((jumpedM - toBeatM).toFixed(1)) : null;
   const avgWind = data.windAverageMs ?? 0;
 
   // Geschwungene Aufsprung-Schüssel: startet unter dem Vorbau (y = 196, halbbreite 38px)
@@ -367,7 +370,9 @@ export function HillWindVisualizer({ data, hill }: Props) {
 
   const kLine = meterToSlope(kPoint);
   const hsLine = meterToSlope(hillSize);
-  const tbLine = meterToSlope(toBeat);
+  const tbLine = toBeatM !== null ? meterToSlope(toBeatM) : null;
+  const jumpedLine = jumpedM !== null ? meterToSlope(jumpedM) : null;
+  const linesAreClose = Boolean(tbLine && jumpedLine && Math.abs(jumpedLine.y - tbLine.y) < 26);
 
   // Dezente 10m-Schneelinien + Tannenreisig-Balken entlang der Hangränder
   const distanceTicks = (() => {
@@ -646,39 +651,135 @@ export function HillWindVisualizer({ data, hill }: Props) {
             HS {hillSize}m
           </text>
 
-          {/* 8. Leuchtende GRÜNE TO-BEAT-Laserlinie quer über den Schnee */}
-          <g filter="url(#glowLaser)">
-            <line
-              x1={tbLine.leftX + 2}
-              y1={tbLine.y}
-              x2={tbLine.rightX - 2}
-              y2={tbLine.y}
-              stroke="#16a34a"
-              strokeWidth="4.2"
-              strokeLinecap="round"
-            />
-            <rect
-              x="334"
-              y={tbLine.y - 23}
-              width="112"
-              height="19"
-              rx="6"
-              fill="#052e16"
-              stroke="#22c55e"
-              strokeWidth="1.5"
-            />
-            <text
-              x="390"
-              y={tbLine.y - 10}
-              textAnchor="middle"
-              fill="#86efac"
-              fontSize="10.5"
-              fontWeight="800"
-              fontFamily="monospace"
-            >
-              TO BEAT {toBeat.toFixed(1)}m
-            </text>
-          </g>
+          {/* 8a. GESTRICHELTE GRÜNE TO-BEAT-ZIEL-LINIE (nur wenn offizieller To-Beat-Wert vorliegt) */}
+          {tbLine && toBeatM !== null && (
+            <g filter="url(#glowLaser)">
+              <line
+                x1={tbLine.leftX + 2}
+                y1={tbLine.y}
+                x2={tbLine.rightX - 2}
+                y2={tbLine.y}
+                stroke="#16a34a"
+                strokeWidth="3.4"
+                strokeDasharray="9 5"
+                strokeLinecap="round"
+              />
+              {(() => {
+                const badgeW = 122;
+                const badgeCx = jumpedLine ? 320 : 390;
+                const badgeY =
+                  linesAreClose && jumpedLine && tbLine.y > jumpedLine.y
+                    ? tbLine.y + 6
+                    : tbLine.y - 24;
+                return (
+                  <g>
+                    <rect
+                      x={badgeCx - badgeW / 2}
+                      y={badgeY}
+                      width={badgeW}
+                      height="19"
+                      rx="6"
+                      fill="#052e16"
+                      stroke="#22c55e"
+                      strokeDasharray="4 2"
+                      strokeWidth="1.4"
+                    />
+                    <text
+                      x={badgeCx}
+                      y={badgeY + 13}
+                      textAnchor="middle"
+                      fill="#86efac"
+                      fontSize="10"
+                      fontWeight="800"
+                      fontFamily="monospace"
+                    >
+                      TO BEAT {toBeatM.toFixed(1)}m
+                    </text>
+                  </g>
+                );
+              })()}
+            </g>
+          )}
+
+          {/* 8b. DURCHGEZOGENE LANDUNGS-LINIE FÜR DIE GESPRUNGENE WEITE (Gold = Ziel erreicht/überboten, Koralle = unter To-Beat) */}
+          {jumpedLine && jumpedM !== null && (
+            <g>
+              {(() => {
+                const isShort = deltaVsToBeat !== null && deltaVsToBeat < 0;
+                const mainColor = isShort ? "#f43f5e" : "#f59e0b";
+                const brightColor = isShort ? "#fda4af" : "#fde68a";
+                const bgColor = isShort ? "#3b0a18" : "#271804";
+                const deltaStr =
+                  deltaVsToBeat !== null
+                    ? ` (${deltaVsToBeat >= 0 ? "+" : ""}${deltaVsToBeat.toFixed(1)})`
+                    : "";
+                const labelText = `WEITE ${jumpedM.toFixed(1)}m${deltaStr}`;
+                const badgeW = deltaStr ? 148 : 112;
+                const badgeCx = tbLine ? 464 : 390;
+                const badgeY =
+                  linesAreClose && tbLine && jumpedLine.y >= tbLine.y
+                    ? jumpedLine.y + 6
+                    : jumpedLine.y - 24;
+                return (
+                  <>
+                    {/* Kräftige durchgezogene Landelinie mit hellem Kern + Dreieck-Markern am Hangrand */}
+                    <line
+                      x1={jumpedLine.leftX + 1}
+                      y1={jumpedLine.y}
+                      x2={jumpedLine.rightX - 1}
+                      y2={jumpedLine.y}
+                      stroke={mainColor}
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={jumpedLine.leftX + 4}
+                      y1={jumpedLine.y}
+                      x2={jumpedLine.rightX - 4}
+                      y2={jumpedLine.y}
+                      stroke="#ffffff"
+                      strokeOpacity="0.72"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                    />
+                    <polygon
+                      points={`${jumpedLine.leftX - 8},${jumpedLine.y - 6} ${jumpedLine.leftX + 4},${jumpedLine.y} ${jumpedLine.leftX - 8},${jumpedLine.y + 6}`}
+                      fill={mainColor}
+                      stroke="#ffffff"
+                      strokeWidth="1"
+                    />
+                    <polygon
+                      points={`${jumpedLine.rightX + 8},${jumpedLine.y - 6} ${jumpedLine.rightX - 4},${jumpedLine.y} ${jumpedLine.rightX + 8},${jumpedLine.y + 6}`}
+                      fill={mainColor}
+                      stroke="#ffffff"
+                      strokeWidth="1"
+                    />
+                    <rect
+                      x={badgeCx - badgeW / 2}
+                      y={badgeY}
+                      width={badgeW}
+                      height="20"
+                      rx="6"
+                      fill={bgColor}
+                      stroke={mainColor}
+                      strokeWidth="1.8"
+                    />
+                    <text
+                      x={badgeCx}
+                      y={badgeY + 13.5}
+                      textAnchor="middle"
+                      fill={brightColor}
+                      fontSize="10.2"
+                      fontWeight="900"
+                      fontFamily="monospace"
+                    >
+                      {labelText}
+                    </text>
+                  </>
+                );
+              })()}
+            </g>
+          )}
 
           {/* 9. Geschwungener Stadion-Auslauf (Bande + Zuschauerrund ganz unten) */}
           <path
@@ -802,6 +903,45 @@ export function HillWindVisualizer({ data, hill }: Props) {
             </text>
           </g>
         </svg>
+      </div>
+
+      {/* Kompakte Hang-Legende: klarer Unterschied zwischen To-Beat (Ziel) & Gesprungener Weite */}
+      <div
+        className="muted-text"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: "0.75rem",
+          fontSize: "0.7rem",
+          marginTop: "0.45rem",
+          padding: "0 0.15rem",
+        }}
+      >
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+          <span style={{ width: "16px", borderTop: "2.5px dashed #22c55e", display: "inline-block" }} />
+          <span>To Beat (Ziel)</span>
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+          <span
+            style={{
+              width: "16px",
+              height: "3.5px",
+              borderRadius: "2px",
+              background: "linear-gradient(90deg, #f59e0b 50%, #f43f5e 50%)",
+              display: "inline-block",
+            }}
+          />
+          <span>Gesprungen (Gold ≥ Ziel · Rot &lt; Ziel)</span>
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+          <span style={{ width: "12px", height: "2.5px", background: "#1d4ed8", display: "inline-block" }} />
+          <span>K-Punkt</span>
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+          <span style={{ width: "12px", height: "2.5px", background: "#dc2626", display: "inline-block" }} />
+          <span>HS</span>
+        </span>
       </div>
 
       {/* Windkorridor-Balken + Wind-Trend (1-spaltig mobil, 2-spaltig desktop) */}

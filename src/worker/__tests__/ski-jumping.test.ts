@@ -178,6 +178,12 @@ describe("FIS Ski Jumping live parsers", () => {
       windComp: 7.0,
       lastDistM: 126.5,
     });
+
+    // Wenn der Springer noch am Balken sitzt (keine Landung im subresult), bleibt lastDistM strikt null
+    const beforeJumpFollow = realLiveFollow.replace(">126.5</div>", ">&nbsp;</div>");
+    const beforeJumpState = parseFollowPdaHtml(beforeJumpFollow);
+    expect(beforeJumpState?.toBeatMeters).toBe(120.0);
+    expect(beforeJumpState?.lastDistM).toBeNull();
   });
 
   it("builds 5 hill wind sensors with direction classification", () => {

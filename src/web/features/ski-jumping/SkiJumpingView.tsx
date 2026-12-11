@@ -507,7 +507,7 @@ export function SkiJumpingView({
             <SkiJumpingTacticsPanel
               hill={activeHill}
               rows={data.standings}
-              baseToBeatM={data.currentJumper?.toBeatMeters ?? activeHill.kPoint + 6}
+              baseToBeatM={data.currentJumper?.toBeatMeters ?? data.currentJumper?.lastDistM ?? activeHill.kPoint + 6}
               currentGate={data.currentJumper?.gate ?? data.standings[0]?.gate ?? null}
               compareBibA={compareBibA}
               compareBibB={compareBibB}
@@ -563,12 +563,78 @@ export function SkiJumpingView({
                     </div>
 
                     <div className="lower-third-stats">
-                      <div>
-                        <div className="lt-stat-label">{data.isLiveActive ? "To Beat" : "Weite"}</div>
-                        <div className="lt-stat-val" style={{ color: "var(--green)" }}>
-                          {data.currentJumper.toBeatMeters !== null ? `${data.currentJumper.toBeatMeters.toFixed(1)}m` : "—"}
-                        </div>
-                      </div>
+                      {(() => {
+                        const jumped = data.currentJumper.lastDistM;
+                        const tb = data.currentJumper.toBeatMeters;
+                        const delta =
+                          jumped !== null && tb !== null ? Number((jumped - tb).toFixed(1)) : null;
+                        const jumpedColor =
+                          jumped === null
+                            ? "var(--muted)"
+                            : delta !== null && delta < 0
+                              ? "#fb7185"
+                              : "#fbbf24";
+                        return (
+                          <>
+                            <div
+                              style={{
+                                padding: "0.24rem 0.55rem",
+                                borderRadius: "7px",
+                                background:
+                                  jumped !== null
+                                    ? delta !== null && delta < 0
+                                      ? "rgba(244, 63, 94, 0.12)"
+                                      : "rgba(245, 184, 46, 0.12)"
+                                    : "rgba(255,255,255,0.03)",
+                                border: `1px solid ${
+                                  jumped !== null
+                                    ? delta !== null && delta < 0
+                                      ? "rgba(244, 63, 94, 0.45)"
+                                      : "rgba(245, 184, 46, 0.45)"
+                                    : "var(--border)"
+                                }`,
+                              }}
+                            >
+                              <div className="lt-stat-label" style={{ color: jumped !== null ? jumpedColor : undefined }}>
+                                Gesprungen
+                              </div>
+                              <div className="lt-stat-val" style={{ color: jumpedColor, display: "flex", alignItems: "baseline", gap: "0.3rem" }}>
+                                <span>{jumped !== null ? `${jumped.toFixed(1)}m` : "—"}</span>
+                                {delta !== null && (
+                                  <span
+                                    className="num"
+                                    style={{
+                                      fontSize: "0.74rem",
+                                      fontWeight: 800,
+                                      color: delta >= 0 ? "#4ce8a1" : "#fda4af",
+                                    }}
+                                  >
+                                    {delta >= 0 ? `+${delta.toFixed(1)}` : delta.toFixed(1)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {(tb !== null || data.isLiveActive) && (
+                              <div
+                                style={{
+                                  padding: "0.24rem 0.55rem",
+                                  borderRadius: "7px",
+                                  background: "rgba(0, 210, 122, 0.08)",
+                                  border: "1px dashed rgba(0, 210, 122, 0.48)",
+                                }}
+                              >
+                                <div className="lt-stat-label" style={{ color: "#4ce8a1" }}>
+                                  To Beat (Ziel)
+                                </div>
+                                <div className="lt-stat-val" style={{ color: "var(--green)" }}>
+                                  {tb !== null ? `${tb.toFixed(1)}m` : "—"}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                       <div>
                         <div className="lt-stat-label">Gate</div>
                         <div className="lt-stat-val">{data.currentJumper.gate ?? "—"}</div>
