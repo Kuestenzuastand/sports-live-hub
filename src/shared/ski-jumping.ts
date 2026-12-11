@@ -21,6 +21,24 @@ export interface WindHistoryPoint {
   distanceM: number | null;
 }
 
+export interface JudgeScoreItem {
+  order: number;
+  nation: string;
+  score: number;
+  discarded: boolean;
+}
+
+export interface HillWeatherSnapshot {
+  temperatureC: number;
+  humidityPct: number;
+  windSpeedMs: number;
+  windGustsMs: number;
+  windDirectionDeg: number;
+  precipitationMm: number;
+  weatherCode: number;
+  conditionLabel: string;
+}
+
 export interface CurrentJumperState {
   bib: number | null;
   name: string;
@@ -33,6 +51,8 @@ export interface CurrentJumperState {
   speedKmh: number | null;
   currentRank: number | null;
   lastDistM: number | null;
+  judgeScores?: JudgeScoreItem[];
+  judgeTotalPts?: number | null;
   statusText: string;
 }
 
@@ -83,6 +103,7 @@ export interface SkiJumpingLivePayload {
   windCorridorMaxMs: number;
   windSensors: WindSensorReading[];
   windHistory: WindHistoryPoint[];
+  weather?: HillWeatherSnapshot | null;
   standings: SkiJumpingStandingRow[];
   fetchedAt: string;
 }

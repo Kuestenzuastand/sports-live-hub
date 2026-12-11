@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { matchHillProfile, SKI_JUMPING_HILLS } from "../../shared/hills";
 import {
   buildHillWindSensors,
+  extractJudgeScores,
   parseFollowPdaHtml,
   parseLiveXmlVersion,
   parseResultsPdaHtml,
@@ -60,6 +61,20 @@ describe("FIS Ski Jumping live parsers", () => {
     const next = parseStartlistPdaHtml(teamStartlist);
     expect(next).toHaveLength(1);
     expect(next[0]).toMatchObject({ bib: 61, name: "Karl Geiger", nation: "GER" });
+
+    const judges = extractJudgeScores(
+      {
+        "1": { order: 1, rate: 17.5, discard: true },
+        "2": { order: 2, rate: 18.0 },
+        "3": { order: 3, rate: 18.5, discard: true },
+        "4": { order: 4, rate: 18.0 },
+        "5": { order: 5, rate: 18.0 },
+      },
+      { "1": { nation: "ger" }, "2": { nation: "fin" }, "3": { nation: "nor" }, "4": { nation: "slo" }, "5": { nation: "aut" } },
+    );
+    expect(judges).toHaveLength(5);
+    expect(judges[0]).toEqual({ order: 1, nation: "GER", score: 17.5, discarded: true });
+    expect(judges[2]).toEqual({ order: 3, nation: "NOR", score: 18.5, discarded: true });
   });
 
   it("parses real Wisla results-pda-99 row with speed, wind, gate, judge and total points", () => {

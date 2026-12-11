@@ -1,6 +1,7 @@
 import type { SkiJumpingHillProfile } from "../../../shared/hills";
 import type { SkiJumpingLivePayload, WindSensorReading } from "../../../shared/ski-jumping";
-import { IconMountain } from "../../components/Icons";
+import { IconMountain, IconWind } from "../../components/Icons";
+import { hillMeterValue } from "./analytics";
 
 interface Props {
   data: SkiJumpingLivePayload;
@@ -390,7 +391,15 @@ export function HillWindVisualizer({ data, hill }: Props) {
   const inCorridor = avgWind >= data.windCorridorMinMs && avgWind <= data.windCorridorMaxMs;
 
   const isEstimatedSensors = data.windSensors.every((s) => s.isEstimated);
-  const sensorSides: Array<"left" | "right"> = ["left", "right", "left", "right", "left"];
+  const meterVal = hillMeterValue(hillSize);
+  const windMs = data.windAverageMs ?? 0;
+  const windDir: WindSensorReading["direction"] =
+    windMs > 0.12 ? "headwind" : windMs < -0.12 ? "tailwind" : "calm";
+  const windColor = sensorColor(windDir);
+  const windCompPts = data.currentJumper?.windComp ?? null;
+  const windCompMeters =
+    windCompPts !== null ? Number((windCompPts / meterVal).toFixed(1)) : null;
+  const judgeScores = data.currentJumper?.judgeScores ?? [];
 
   return (
     <div className="panel" style={{ position: "relative", overflow: "hidden" }}>
@@ -700,101 +709,98 @@ export function HillWindVisualizer({ data, hill }: Props) {
             </g>
           )}
 
-          {/* 10. Die 5 Windmesser-Stationen links & rechts auf Höhe ihres Hang-Sektors */}
-          {data.windSensors.map((sensor, idx) => {
-            const side = sensorSides[idx % sensorSides.length];
-            const frac = 0.08 + idx * 0.21;
-            const sl = slopeAtFrac(frac);
-            const color = sensorColor(sensor.direction);
-            const mag = Math.min(1, Math.abs(sensor.speedMs) / 2.2);
-            const barW = Math.max(8, Math.round(mag * 70));
-            const arrowUp = sensor.speedMs >= 0;
-
-            const boxX = side === "left" ? 14 : 598;
-            const boxW = 168;
-            const boxH = 44;
-            const boxY = sl.y - boxH / 2;
-            const anchorEdgeX = side === "left" ? boxX + boxW : boxX;
-            const slopeEdgeX = side === "left" ? sl.leftX : sl.rightX;
-
-            return (
-              <g key={sensor.id}>
-                {/* Messlinie von der Windmesser-Box direkt an den Schneehang */}
-                <line
-                  x1={anchorEdgeX}
-                  y1={sl.y}
-                  x2={slopeEdgeX}
-                  y2={sl.y}
-                  stroke={color}
-                  strokeOpacity="0.85"
-                  strokeDasharray="4 4"
-                  strokeWidth="1.6"
-                />
-                {/* Messpunkt am Hangrand */}
-                <circle cx={slopeEdgeX} cy={sl.y} r="5" fill={color} stroke="#070b14" strokeWidth="1.4" />
-
-                {/* Deutlicher Windpfeil direkt auf dem weißen Schnee im Flugkorridor */}
-                <g transform={`translate(${side === "left" ? slopeEdgeX + 20 : slopeEdgeX - 20}, ${sl.y})`}>
-                  <circle r="10" fill="#091122" fillOpacity="0.72" />
-                  <text
-                    x="0"
-                    y="4"
-                    textAnchor="middle"
-                    fill={color}
-                    fontSize="13"
-                    fontWeight="900"
-                  >
-                    {sensor.direction === "calm" ? "•" : arrowUp ? "▲" : "▼"}
-                  </text>
+          {/* 10. Animiertes Live-Windfeld entlang des Hangs + 1 zentrales FIS-Wind-HUD */}
+          <g className={windDir === "headwind" ? "wind-flow-up" : windDir === "tailwind" ? "wind-flow-down" : undefined}>
+            {[0.14, 0.34, 0.54, 0.74, 0.90].map((frac, idx) => {
+              const sl = slopeAtFrac(frac);
+              const opacity = Math.min(0.95, Math.max(0.28, Math.abs(windMs) / 1.4));
+              const isUp = windDir === "headwind";
+              const isDown = windDir === "tailwind";
+              const chevronPath = isUp
+                ? "M -8 4 L 0 -5 L 8 4 M -8 11 L 0 2 L 8 11"
+                : isDown
+                  ? "M -8 -4 L 0 5 L 8 -4 M -8 -11 L 0 -2 L 8 -11"
+                  : "M -7 0 L 7 0";
+              return (
+                <g key={idx} opacity={opacity}>
+                  {/* Strömungspfeil links am Hang */}
+                  <g transform={`translate(${sl.leftX - 26}, ${sl.y})`}>
+                    <path
+                      d={chevronPath}
+                      fill="none"
+                      stroke={windColor}
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                  {/* Strömungspfeil rechts am Hang */}
+                  <g transform={`translate(${sl.rightX + 26}, ${sl.y})`}>
+                    <path
+                      d={chevronPath}
+                      fill="none"
+                      stroke={windColor}
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
                 </g>
+              );
+            })}
+          </g>
 
-                {/* Windmesser-Anzeigebox */}
-                <g transform={`translate(${boxX}, ${boxY})`}>
-                  <rect
-                    width={boxW}
-                    height={boxH}
-                    rx="9"
-                    fill="rgba(9, 17, 34, 0.94)"
-                    stroke={color}
-                    strokeOpacity="0.82"
-                    strokeWidth="1.5"
-                  />
-                  <text x="10" y="15" fill="#94a3b8" fontSize="9.5" fontWeight="700">
-                    W{sensor.id} · {sensor.label}
-                  </text>
-                  <text
-                    x={boxW - 10}
-                    y="16"
-                    textAnchor="end"
-                    fill="#f8fafc"
-                    fontSize="12"
-                    fontWeight="800"
-                    fontFamily="monospace"
-                  >
-                    {sensor.speedMs > 0 ? "+" : ""}
-                    {sensor.speedMs.toFixed(2)} m/s
-                  </text>
-
-                  <rect x="10" y="25" width="72" height="8" rx="4" fill="#162238" />
-                  <rect x="10" y="25" width={barW} height="8" rx="4" fill={color} />
-                  <text
-                    x={boxW - 10}
-                    y="33"
-                    textAnchor="end"
-                    fill={color}
-                    fontSize="8.8"
-                    fontWeight="800"
-                  >
-                    {sensor.direction === "headwind"
-                      ? "↑ AUFWIND"
-                      : sensor.direction === "tailwind"
-                        ? "↓ RÜCKENWIND"
-                        : "• WINDSTILL"}
-                  </text>
-                </g>
-              </g>
-            );
-          })}
+          {/* Zentrales FIS-Live-Wind-HUD oben rechts im Himmel */}
+          <g transform="translate(534, 16)">
+            <rect
+              width="230"
+              height="84"
+              rx="10"
+              fill="rgba(9, 12, 18, 0.92)"
+              stroke={windColor}
+              strokeOpacity="0.82"
+              strokeWidth="1.5"
+            />
+            <text x="14" y="18" fill="#8fa3bf" fontSize="9.5" fontWeight="700" letterSpacing="0.8">
+              FIS WINDMITTEL
+            </text>
+            <text
+              x="216"
+              y="18"
+              textAnchor="end"
+              fill={windColor}
+              fontSize="9.5"
+              fontWeight="800"
+            >
+              {windDir === "headwind"
+                ? "▲ AUFWIND"
+                : windDir === "tailwind"
+                  ? "▼ RÜCKENWIND"
+                  : "• WINDSTILL"}
+            </text>
+            <text
+              x="14"
+              y="51"
+              fill="#f8fafc"
+              fontSize="24"
+              fontWeight="800"
+              fontFamily="monospace"
+            >
+              {data.windAverageMs !== null ? formatWind(data.windAverageMs) : "—"}
+            </text>
+            <text
+              x="14"
+              y="72"
+              fill="#b9c1d0"
+              fontSize="10.5"
+              fontWeight="700"
+              fontFamily="monospace"
+            >
+              {windCompPts !== null
+                ? `Comp: ${windCompPts > 0 ? "+" : ""}${windCompPts.toFixed(1)} Pkt${windCompMeters !== null ? `  (≈ ${windCompMeters > 0 ? "+" : ""}${windCompMeters.toFixed(1)} m)` : ""}`
+                : "Warte auf Wind-Kompensation…"}
+            </text>
+          </g>
         </svg>
       </div>
 
@@ -913,6 +919,89 @@ export function HillWindVisualizer({ data, hill }: Props) {
           </div>
         </div>
       </div>
+
+      {/* 5 Echte Sprungrichter-Noten (inkl. Streichnoten) */}
+      {judgeScores.length > 0 && (
+        <div className="kpi-box" style={{ marginTop: "0.6rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem", marginBottom: "0.45rem" }}>
+            <span className="kpi-label">
+              Haltungsnoten · {data.currentJumper?.name}
+            </span>
+            {data.currentJumper?.judgeTotalPts !== null && data.currentJumper?.judgeTotalPts !== undefined && (
+              <span className="pill blue num">
+                Gesamt {data.currentJumper.judgeTotalPts.toFixed(1)} Pkt
+              </span>
+            )}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "0.4rem" }}>
+            {judgeScores.map((j) => (
+              <div
+                key={j.order}
+                style={{
+                  textAlign: "center",
+                  padding: "0.35rem 0.25rem",
+                  borderRadius: "7px",
+                  background: j.discarded ? "rgba(255,255,255,0.02)" : "rgba(0,212,255,0.08)",
+                  border: `1px solid ${j.discarded ? "var(--border-subtle)" : "rgba(0,212,255,0.28)"}`,
+                  opacity: j.discarded ? 0.48 : 1,
+                }}
+                title={j.discarded ? "Streichnote (höchste/niedrigste Wertung)" : "Gewertete Note"}
+              >
+                <div className="num muted-text" style={{ fontSize: "0.64rem", fontWeight: 700 }}>
+                  {j.nation || `R${j.order}`}
+                </div>
+                <div
+                  className="display-num"
+                  style={{
+                    fontSize: "1.18rem",
+                    fontWeight: 800,
+                    textDecoration: j.discarded ? "line-through" : "none",
+                  }}
+                >
+                  {j.score.toFixed(1)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Lokales Schanzen-Wetter (Open-Meteo an den exakten Schanzen-Koordinaten) */}
+      {data.weather && (
+        <div
+          className="kpi-box"
+          style={{
+            marginTop: "0.6rem",
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.55rem",
+          }}
+        >
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+            <IconWind size={14} style={{ color: "var(--sport-accent)" }} />
+            <span className="kpi-label">Schanzen-Wetter ({hill.place})</span>
+            <span className="pill muted">{data.weather.conditionLabel}</span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.85rem", fontSize: "0.78rem" }} className="num">
+            <span>
+              <strong style={{ color: "var(--text)" }}>{data.weather.temperatureC.toFixed(1)}°C</strong>
+            </span>
+            <span className="muted-text">
+              Böen <strong style={{ color: "var(--text)" }}>{data.weather.windGustsMs.toFixed(1)} m/s</strong>
+            </span>
+            <span className="muted-text">
+              Feuchte <strong style={{ color: "var(--text)" }}>{data.weather.humidityPct}%</strong>
+            </span>
+            {data.weather.precipitationMm > 0 && (
+              <span style={{ color: "var(--sport-accent)" }}>
+                Niederschlag {data.weather.precipitationMm.toFixed(1)} mm
+              </span>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -897,6 +897,24 @@ input:focus {
   50% { opacity: 0.3; transform: scale(0.75); }
 }
 
+@keyframes windFloatUp {
+  0%, 100% { transform: translateY(3px); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes windFloatDown {
+  0%, 100% { transform: translateY(-3px); }
+  50% { transform: translateY(4px); }
+}
+
+.wind-flow-up {
+  animation: windFloatUp 2.2s ease-in-out infinite;
+}
+
+.wind-flow-down {
+  animation: windFloatDown 2.2s ease-in-out infinite;
+}
+
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));

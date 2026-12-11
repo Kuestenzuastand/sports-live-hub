@@ -1,5 +1,7 @@
 import type {
   CurrentJumperState,
+  HillWeatherSnapshot,
+  JudgeScoreItem,
   NextJumperItem,
   OverallWcEntry,
   SkiJumpingEventsPayload,
@@ -494,8 +496,12 @@ interface BerkutschiTeamRow {
 interface BerkutschiEventPayload {
   data?: {
     status?: string | null;
+    light?: string | null;
     available_states?: string[];
     messages?: Array<{ text?: string; timestamp?: string }>;
+    raceinfo?: {
+      judges?: Record<string, { nation?: string }>;
+    };
     startlist?: {
       runno?: string | number;
       jumpers?: Array<{
@@ -517,6 +523,10 @@ interface BerkutschiEventPayload {
       wind?: { wind?: number | null; compensation?: number | null } | null;
       speed?: { speed?: string | number | null } | null;
       length?: { length?: number | null; points?: number | null } | null;
+      judge?: Record<
+        string,
+        { order?: number | string; rate?: number | string; discard?: boolean }
+      > | null;
       judgetotal?: { points?: number | null } | null;
       cumul?: { points?: number | null; rank?: number | null } | null;
     } | null;
@@ -535,9 +545,173 @@ interface BerkutschiEventPayload {
       name?: string;
       hill_size?: string | number;
       point_k?: string | number;
-      location?: { name?: string; nation?: { shortname?: string } };
+      location?: {
+        name?: string;
+        lat?: string | number | null;
+        lng?: string | number | null;
+        nation?: { shortname?: string };
+      };
     };
   } | null;
+}
+
+const HILL_COORDS_FALLBACK: Array<{ match: string; lat: number; lng: number }> = [
+  { match: "titisee", lat: 47.9042, lng: 8.2179 },
+  { match: "innsbruck", lat: 47.2489, lng: 11.3994 },
+  { match: "garmisch", lat: 47.4822, lng: 11.1178 },
+  { match: "oberstdorf", lat: 47.4056, lng: 10.2928 },
+  { match: "bischofshofen", lat: 47.4167, lng: 13.2089 },
+  { match: "wisla", lat: 49.6431, lng: 18.8964 },
+  { match: "zakopane", lat: 49.2797, lng: 19.9647 },
+  { match: "planica", lat: 46.4767, lng: 13.7219 },
+  { match: "vikersund", lat: 59.9369, lng: 10.0061 },
+  { match: "oslo", lat: 59.9639, lng: 10.6672 },
+  { match: "lillehammer", lat: 61.1244, lng: 10.4864 },
+  { match: "ruka", lat: 66.1667, lng: 29.15 },
+  { match: "lahti", lat: 60.9833, lng: 25.6333 },
+  { match: "engelberg", lat: 46.8147, lng: 8.4072 },
+  { match: "willingen", lat: 51.2756, lng: 8.6108 },
+  { match: "klingenthal", lat: 50.3711, lng: 12.4872 },
+  { match: "sapporo", lat: 43.0644, lng: 141.2869 },
+  { match: "predazzo", lat: 46.3292, lng: 11.6069 },
+  { match: "kulm", lat: 47.5422, lng: 14.0003 },
+];
+
+function wmoWeatherLabel(code: number): string {
+  if (code === 0) return "Klar";
+  if (code <= 2) return "Leicht bewölkt";
+  if (code === 3) return "Bedeckt";
+  if (code === 45 || code === 48) return "Nebel";
+  if (code >= 51 && code <= 57) return "Nieselregen";
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return "Regen";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "Schneefall";
+  if (code >= 95) return "Gewitter";
+  return "Wechselhaft";
+}
+
+function resolveHillCoords(
+  placeName: string,
+  bkLat?: string | number | null,
+  bkLng?: string | number | null,
+): { lat: number; lng: number } | null {
+  const lat = parseNumber(bkLat);
+  const lng = parseNumber(bkLng);
+  if (lat !== null && lng !== null && Math.abs(lat) > 0.1) {
+    return { lat, lng };
+  }
+  const lower = placeName.toLowerCase();
+  const hit = HILL_COORDS_FALLBACK.find((h) => lower.includes(h.match));
+  return hit ? { lat: hit.lat, lng: hit.lng } : null;
+}
+
+const weatherMemCache = new Map<string, { data: HillWeatherSnapshot; expiresAt: number }>();
+
+async function fetchHillWeather(
+  lat: number,
+  lng: number,
+): Promise<HillWeatherSnapshot | null> {
+  const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+  const mem = weatherMemCache.get(cacheKey);
+  if (mem && Date.now() < mem.expiresAt) return mem.data;
+
+  const edgeKey = `https://cache.sports-live-hub.internal/weather/${cacheKey}`;
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (cache) {
+      const hit = await cache.match(edgeKey);
+      if (hit) {
+        const parsed = (await hit.json()) as HillWeatherSnapshot;
+        weatherMemCache.set(cacheKey, { data: parsed, expiresAt: Date.now() + 600_000 });
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore edge cache errors in tests
+  }
+
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=ms`;
+    const resp = await fetch(url, { headers: { "User-Agent": USER_AGENT } });
+    if (!resp.ok) return null;
+    const json = (await resp.json()) as {
+      current?: {
+        temperature_2m?: number;
+        relative_humidity_2m?: number;
+        precipitation?: number;
+        weather_code?: number;
+        wind_speed_10m?: number;
+        wind_gusts_10m?: number;
+        wind_direction_10m?: number;
+      };
+    };
+    const c = json.current;
+    if (!c || typeof c.temperature_2m !== "number") return null;
+    const code = Number(c.weather_code ?? 0);
+    const snap: HillWeatherSnapshot = {
+      temperatureC: Number(c.temperature_2m.toFixed(1)),
+      humidityPct: Math.round(Number(c.relative_humidity_2m ?? 0)),
+      windSpeedMs: Number(Number(c.wind_speed_10m ?? 0).toFixed(1)),
+      windGustsMs: Number(Number(c.wind_gusts_10m ?? 0).toFixed(1)),
+      windDirectionDeg: Math.round(Number(c.wind_direction_10m ?? 0)),
+      precipitationMm: Number(Number(c.precipitation ?? 0).toFixed(1)),
+      weatherCode: code,
+      conditionLabel: wmoWeatherLabel(code),
+    };
+    weatherMemCache.set(cacheKey, { data: snap, expiresAt: Date.now() + 600_000 });
+    try {
+      const cache = (caches as unknown as { default?: Cache }).default;
+      if (cache) {
+        await cache.put(
+          edgeKey,
+          new Response(JSON.stringify(snap), {
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "public, max-age=600",
+            },
+          }),
+        );
+      }
+    } catch {
+      // Ignore
+    }
+    return snap;
+  } catch {
+    return null;
+  }
+}
+
+export function extractJudgeScores(
+  rawJudge: Record<
+    string,
+    { order?: number | string; rate?: number | string; discard?: boolean }
+  > | null | undefined,
+  judgeMeta?: Record<string, { nation?: string }>,
+): JudgeScoreItem[] {
+  if (!rawJudge || typeof rawJudge !== "object") return [];
+  const items: JudgeScoreItem[] = [];
+  for (const [key, entry] of Object.entries(rawJudge)) {
+    if (!entry) continue;
+    const order = Number(entry.order ?? key);
+    const score = parseNumber(entry.rate);
+    if (!Number.isFinite(order) || score === null) continue;
+    const nation = String(judgeMeta?.[String(order)]?.nation ?? "").toUpperCase();
+    items.push({
+      order,
+      nation,
+      score,
+      discarded: Boolean(entry.discard),
+    });
+  }
+  return items.sort((a, b) => a.order - b.order);
+}
+
+function parseBerkutschiLight(raw: string | null | undefined): StartLightStatus | null {
+  if (!raw) return null;
+  const s = raw.toLowerCase();
+  if (s.includes("green")) return "green";
+  if (s.includes("yellow")) return "yellow";
+  if (s.includes("red")) return "red";
+  return null;
 }
 
 async function fetchBerkutschiJson<T>(path: string): Promise<T | null> {
@@ -813,28 +987,36 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
   const startlistFis = parseStartlistPdaHtml(startlistHtml);
   let currentJumper = parseFollowPdaHtml(followHtml);
 
-  // Bei Team-Events (oder wenn FIS results leer sind): Einzel-Telemetrie aus Berkutschi holen!
+  // Bei Team-Events (oder wenn FIS results leer sind): Einzel-Telemetrie aus Berkutschi holen
+  // und während DG 2 sauber mit DG 1 zusammenführen, damit alle Teams/Springer sichtbar bleiben!
   if (isTeamFis || standings.length === 0) {
-    let bkRows = bkEvent?.data?.results ?? [];
-    if (bkRows.length === 0 && bkEvent?.data?.available_states?.length) {
-      // Wenn gerade Pause vor DG 2 ist (status=r2, results=[]), hole DG 1 Ergebnisse!
-      const fallbackRound = bkEvent.data.available_states.includes("r1")
-        ? "r1"
-        : bkEvent.data.available_states[0];
-      const fetched = await fetchBerkutschiJson<Array<BerkutschiJumperResult | BerkutschiTeamRow>>(
-        `/events/${codexNumStr}/results.json?round=${encodeURIComponent(fallbackRound)}`,
+    const bkLiveRows = bkEvent?.data?.results ?? [];
+    let mergedBkRows = [...bkLiveRows];
+    const hasR1Fallback = Boolean(bkEvent?.data?.available_states?.includes("r1"));
+    if (isTeamFis && hasR1Fallback && bkLiveRows.length < 8) {
+      const r1Fetched = await fetchBerkutschiJson<Array<BerkutschiJumperResult | BerkutschiTeamRow>>(
+        `/events/${codexNumStr}/results.json?round=r1`,
       );
-      if (fetched && fetched.length > 0) {
-        bkRows = fetched;
+      if (r1Fetched && r1Fetched.length > 0) {
+        const seenNations = new Set(
+          (bkLiveRows as BerkutschiTeamRow[]).map((t) => String(t.nation ?? "").toLowerCase()),
+        );
+        for (const t of r1Fetched as BerkutschiTeamRow[]) {
+          const nat = String(t.nation ?? "").toLowerCase();
+          if (!seenNations.has(nat)) {
+            mergedBkRows.push(t);
+          }
+        }
       }
     }
-    const parsedBk = buildRowsFromBerkutschi(bkRows);
+    const parsedBk = buildRowsFromBerkutschi(mergedBkRows);
     if (parsedBk.length > 0) {
       standings = parsedBk;
     }
   }
 
-  // Aktuellen Springer aus Berkutschi ergänzen/befüllen (inkl. Wind, WindComp, Gate, Speed, To-Beat dtb1!)
+  // Aktuellen Springer aus Berkutschi ergänzen/befüllen (inkl. Live-Ampel, 5 Richter-Noten, Wind, Gate, Speed, To-Beat!)
+  const bkLight = parseBerkutschiLight(bkEvent?.data?.light);
   const bkCur = bkEvent?.data?.current ?? null;
   if (bkCur) {
     const bkName = [bkCur.firstname, bkCur.lastname ? formatCommaName(bkCur.lastname) : ""]
@@ -847,20 +1029,26 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     const bkGate = parseNumber(bkCur.gate ?? bkCur.gatesnumber);
     const bkToBeat = parseNumber(bkCur.dtb1);
     const bkDist = parseNumber(bkCur.length?.length);
+    const bkJudges = extractJudgeScores(bkCur.judge, bkEvent?.data?.raceinfo?.judges);
+    const bkJudgeTotal = parseNumber(bkCur.judgetotal?.points);
 
     if (currentJumper) {
+      if (currentJumper.light === "idle" && bkLight) currentJumper.light = bkLight;
       if (currentJumper.windMs === null) currentJumper.windMs = bkWind;
       if (currentJumper.windComp === null) currentJumper.windComp = bkWindComp;
       if (currentJumper.speedKmh === null) currentJumper.speedKmh = bkSpeed;
       if (currentJumper.gate === null) currentJumper.gate = bkGate;
       if (currentJumper.toBeatMeters === null) currentJumper.toBeatMeters = bkToBeat ?? bkDist;
       if (currentJumper.lastDistM === null) currentJumper.lastDistM = bkDist;
+      if (bkJudges.length > 0) currentJumper.judgeScores = bkJudges;
+      if (bkJudgeTotal !== null) currentJumper.judgeTotalPts = bkJudgeTotal;
     } else if (bkName) {
+      const resolvedLight: StartLightStatus = bkLight ?? (xmlLive ? "yellow" : "idle");
       currentJumper = {
         bib: parseBibNumber(bkCur.bib),
         name: bkName,
         nation: String(bkCur.nat ?? "").toUpperCase(),
-        light: xmlLive ? "yellow" : "idle",
+        light: resolvedLight,
         gate: bkGate,
         toBeatMeters: bkToBeat ?? bkDist,
         windMs: bkWind,
@@ -868,9 +1056,16 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
         speedKmh: bkSpeed,
         currentRank: parseNumber(bkCur.cumul?.rank),
         lastDistM: bkDist,
-        statusText: xmlLive
-          ? "Live-Referenz (letzter / aktueller Springer)"
-          : "Letzter gewerteter Sprung",
+        judgeScores: bkJudges.length > 0 ? bkJudges : undefined,
+        judgeTotalPts: bkJudgeTotal,
+        statusText:
+          resolvedLight === "green"
+            ? "Startfreigabe – Springer geht vom Balken"
+            : resolvedLight === "red"
+              ? "Windpause – Start verzögert"
+              : xmlLive
+                ? "Live am Balken / letzter Sprung"
+                : "Letzter gewerteter Sprung",
       };
     }
   }
@@ -952,9 +1147,31 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
   );
 
   const combinedStartlist = bkStartJumpers.length > 0 ? bkStartJumpers : startlistFis;
-  const nextJumpers = combinedStartlist
+  let nextJumpers = combinedStartlist
     .filter((item) => !jumpedBibs.has(item.bib) && item.bib !== currentJumper?.bib)
     .slice(0, 60);
+
+  // Wenn Berkutschi explizit `data.next` liefert, diesen Springer ganz an Position 1 von `nextJumpers` setzen!
+  const bkNext = bkEvent?.data?.next;
+  if (bkNext?.lastname) {
+    const nextBib = parseBibNumber(bkNext.bib) ?? 0;
+    const nextName = [bkNext.firstname, formatCommaName(String(bkNext.lastname))]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    if (nextName && nextBib !== currentJumper?.bib) {
+      nextJumpers = [
+        {
+          bib: nextBib,
+          name: nextName,
+          nation: String(bkNext.nat ?? "").toUpperCase(),
+          currentRank: null,
+          r1Points: null,
+        },
+        ...nextJumpers.filter((x) => x.bib !== nextBib),
+      ].slice(0, 60);
+    }
+  }
 
   // Ticker-Meldungen (FIS msg-pda + Berkutschi messages, z. B. "FINAL ROUND scheduled for 17:16 CET")
   const tickerSet = new Set<string>();
@@ -967,10 +1184,19 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
   const bkPlace = bkEvent?.event?.hill?.location?.name
     ? `${bkEvent.event.hill.location.name}${bkEvent.event.hill.location.nation?.shortname ? ` (${bkEvent.event.hill.location.nation.shortname.toUpperCase()})` : ""}`
     : "";
+  const resolvedPlace = stripTags(eventPlace) || bkPlace || preset?.place || `FIS Event jp-${codex}`;
+
+  // Lokales Schanzen-Wetter (Open-Meteo, 10 Min. Edge-Cache, mit exakten GPS-Koordinaten)
+  const coords = resolveHillCoords(
+    resolvedPlace,
+    bkEvent?.event?.hill?.location?.lat,
+    bkEvent?.event?.hill?.location?.lng,
+  );
+  const weather = coords ? await fetchHillWeather(coords.lat, coords.lng) : null;
 
   return {
     codex,
-    eventPlace: stripTags(eventPlace) || bkPlace || preset?.place || `FIS Event jp-${codex}`,
+    eventPlace: resolvedPlace,
     eventTitle: stripTags(eventTitle) || preset?.label || "FIS Ski Jumping",
     roundHeader:
       stripTags(roundHeader).replace(/^-\s*/, "") ||
@@ -987,6 +1213,7 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     windCorridorMaxMs: 2.0,
     windSensors: buildHillWindSensors(latestWindMs),
     windHistory,
+    weather,
     standings,
     fetchedAt: new Date().toISOString(),
   };
