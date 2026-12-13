@@ -35,6 +35,14 @@ interface Props {
   tvMode: boolean;
 }
 
+function isF1SessionLiveNow(s: F1SessionSummary, nowMs = Date.now()): boolean {
+  if (!s.dateStart || !s.dateEnd) return false;
+  const start = Date.parse(s.dateStart);
+  const end = Date.parse(s.dateEnd);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+  return nowMs >= start - 10 * 60_000 && nowMs <= end + 30 * 60_000;
+}
+
 export function Formula1View({
   activeTab,
   onChangeTab,
@@ -42,13 +50,18 @@ export function Formula1View({
   audioAlertsEnabled,
   tvMode,
 }: Props) {
-  const [year, setYear] = useState<number>(2026);
+  const currentYear = new Date().getFullYear();
+  const [year, setYear] = useState<number>(currentYear);
   const [sessions, setSessions] = useState<F1SessionSummary[]>([]);
-  const [sessionKey, setSessionKey] = useState<number>(11436);
+  const [sessionsLoaded, setSessionsLoaded] = useState<boolean>(false);
+  const [lastCheckAt, setLastCheckAt] = useState<string | null>(null);
+  // Standardmäßig Auto-Live: keine Archiv-Session laden, solange keine Session live ist!
+  const [sessionKey, setSessionKey] = useState<number | null>(null);
+  const [isManualSelection, setIsManualSelection] = useState<boolean>(false);
   const [selectedLap, setSelectedLap] = useState<number | null>(null);
   const [sliderLap, setSliderLap] = useState<number | null>(null);
   const [rawOverview, setRawOverview] = useState<F1SessionOverviewPayload | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
 
@@ -64,26 +77,39 @@ export function Formula1View({
   const { markers, getMarker, toggleFavorite, setCustomColor, clearAllMarkers } =
     useF1DriverMarkers();
 
-  useEffect(() => {
-    let cancelled = false;
-    getF1Sessions(year)
-      .then((res) => {
-        if (cancelled) return;
-        setSessions(res.sessions);
-        if (res.sessions.length > 0) {
-          const preferred =
-            res.sessions.find((s) => s.sessionName.toLowerCase() === "race") ?? res.sessions[0];
-          setSessionKey(preferred.sessionKey);
-          setSelectedLap(null);
+  const isManualRef = useRef(isManualSelection);
+  isManualRef.current = isManualSelection;
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const res = await getF1Sessions(year);
+      setSessions(res.sessions);
+      setSessionsLoaded(true);
+      setLastCheckAt(new Date().toISOString());
+
+      if (!isManualRef.current && year === currentYear) {
+        const liveSession = res.sessions.find((s) => isF1SessionLiveNow(s)) ?? null;
+        if (liveSession) {
+          if (sessionKeyRef.current !== liveSession.sessionKey) {
+            setSessionKey(liveSession.sessionKey);
+            setSelectedLap(null);
+          }
+        } else if (sessionKeyRef.current !== null) {
+          setSessionKey(null);
+          setRawOverview(null);
         }
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [year]);
+      }
+    } catch (e) {
+      setSessionsLoaded(true);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [year, currentYear]);
+
+  useEffect(() => {
+    refreshSessions();
+  }, [refreshSessions]);
 
   useEffect(() => {
     if (sliderLap === null) return;
@@ -92,6 +118,12 @@ export function Formula1View({
   }, [sliderLap]);
 
   const loadOverview = useCallback(async () => {
+    if (sessionKey === null) {
+      setRawOverview(null);
+      setLoading(false);
+      setIsFetching(false);
+      return;
+    }
     setIsFetching(true);
     setError(null);
     try {
@@ -112,16 +144,35 @@ export function Formula1View({
   }, [sessionKey, selectedLap]);
 
   useEffect(() => {
+    if (sessionKey === null) {
+      setRawOverview(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     loadOverview();
-  }, [loadOverview, reloadNonce]);
+  }, [sessionKey, loadOverview, reloadNonce]);
+
+  const activeLiveSession = useMemo(
+    () => sessions.find((s) => isF1SessionLiveNow(s)) ?? null,
+    [sessions],
+  );
 
   const f1LiveMode: LiveDataMode = useMemo(() => {
+    if (sessionKey === null) return "standby";
     if (rawOverview?.isLiveSession) return rawOverview.liveAuthConfigured ? "live" : "standby";
     return "archive";
-  }, [rawOverview]);
+  }, [sessionKey, rawOverview]);
 
-  const f1PollSec = f1LiveMode === "live" ? 5 : null;
+  // Auto-Discovery Polling: prüft alle 30s im Standby (60s bei Live), ob eine neue F1-Session startet
+  useEffect(() => {
+    if (year !== currentYear) return;
+    const intervalMs = f1LiveMode === "live" ? 60_000 : 30_000;
+    const id = window.setInterval(() => refreshSessions(), intervalMs);
+    return () => window.clearInterval(id);
+  }, [year, currentYear, f1LiveMode, refreshSessions]);
+
+  const f1PollSec = sessionKey !== null && f1LiveMode === "live" ? 5 : null;
 
   useEffect(() => {
     if (!f1PollSec) return;
@@ -137,7 +188,7 @@ export function Formula1View({
     rawOverview,
     tvDelaySec,
     f1LiveMode === "live",
-    `f1-${sessionKey}-${selectedLap ?? "latest"}`,
+    `f1-${sessionKey ?? "standby"}-${selectedLap ?? "latest"}`,
   );
 
   const prevTrackStatusRef = useRef<string | null>(null);
@@ -208,6 +259,20 @@ export function Formula1View({
     ? isQualifyingSession(overview.session.sessionName, overview.session.sessionType)
     : false;
 
+  const switchToAutoLiveF1 = () => {
+    setIsManualSelection(false);
+    setYear(currentYear);
+    setSessionSheetOpen(false);
+    if (activeLiveSession) {
+      setSessionKey(activeLiveSession.sessionKey);
+      setSelectedLap(null);
+    } else {
+      setSessionKey(null);
+      setRawOverview(null);
+    }
+    refreshSessions();
+  };
+
   return (
     <div>
       {/* 1. MINIMALER 46px STAGE HEADER (Session klickbar für Sheet + Runden-Anzeige) */}
@@ -224,16 +289,34 @@ export function Formula1View({
           </span>
           <div style={{ minWidth: 0 }}>
             <div className="stage-event-title">
-              {overview ? `${overview.session.circuitShortName} · ${overview.session.sessionName}` : "Formel 1"}
+              {sessionKey === null
+                ? "Keine F1-Session live"
+                : overview
+                  ? `${overview.session.circuitShortName} · ${overview.session.sessionName}`
+                  : "Formel 1"}
             </div>
             <div className="stage-event-meta">
-              {overview ? `${overview.session.countryName} · Saison ${overview.session.year}` : "OpenF1 Pit Wall"}
+              {sessionKey === null
+                ? "Auto-Live aktiv · wechselt automatisch bei Session-Start"
+                : overview
+                  ? `${overview.session.countryName} · Saison ${overview.session.year}`
+                  : "OpenF1 Pit Wall"}
             </div>
           </div>
           <IconChevronDown size={15} style={{ color: "var(--muted)", flexShrink: 0 }} />
         </button>
 
         <div className="stage-actions">
+          {isManualSelection && (
+            <button
+              type="button"
+              className="btn active-live"
+              style={{ fontSize: "0.73rem", padding: "0.3rem 0.6rem" }}
+              onClick={switchToAutoLiveF1}
+            >
+              Auto-Live
+            </button>
+          )}
           {overview && (
             <span className="pill muted num">
               R{sliderLap ?? overview.selectedLap}/{overview.totalLaps}
@@ -247,7 +330,10 @@ export function Formula1View({
           <button
             type="button"
             className="icon-btn"
-            onClick={loadOverview}
+            onClick={() => {
+              refreshSessions();
+              if (sessionKey !== null) loadOverview();
+            }}
             disabled={isFetching}
             aria-label="Aktualisieren"
           >
@@ -255,6 +341,28 @@ export function Formula1View({
           </button>
         </div>
       </div>
+
+      {isManualSelection && activeLiveSession && activeLiveSession.sessionKey !== sessionKey && (
+        <div
+          className="alert-toast"
+          style={{ borderLeftColor: "var(--green)", background: "rgba(0, 210, 122, 0.1)" }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <span className="pill live">
+              <span className="pulse-dot" /> Live gestartet
+            </span>
+            <strong>{activeLiveSession.circuitShortName} · {activeLiveSession.sessionName}</strong>
+          </div>
+          <button
+            type="button"
+            className="btn primary"
+            style={{ fontSize: "0.74rem", padding: "0.28rem 0.65rem" }}
+            onClick={switchToAutoLiveF1}
+          >
+            Jetzt zu Live wechseln
+          </button>
+        </div>
+      )}
 
       {activeAlert && (
         <div className="alert-toast">
@@ -323,7 +431,47 @@ export function Formula1View({
         </div>
       )}
 
-      {loading && !overview ? (
+      {!sessionsLoaded ? (
+        <div className="panel muted-text">Prüfe laufende Formel-1-Sessions…</div>
+      ) : sessionKey === null ? (
+        <div
+          className="panel"
+          style={{
+            padding: "1.6rem 1.25rem",
+            display: "flex",
+            flexDirection: "column",
+            gap: "0.95rem",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+            <span className="status-badge standby">
+              <span className="pulse-dot" /> Auto-Live · Standby
+            </span>
+            {lastCheckAt && (
+              <span className="num muted-text" style={{ fontSize: "0.74rem" }}>
+                Prüft automatisch alle 30 s · Stand {new Date(lastCheckAt).toLocaleTimeString("de-DE")}
+              </span>
+            )}
+          </div>
+          <div>
+            <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.45rem", fontWeight: 800, margin: 0 }}>
+              Aktuell läuft keine Formel-1-Session
+            </h2>
+            <p className="muted-text" style={{ fontSize: "0.84rem", margin: "0.35rem 0 0" }}>
+              Sobald Training, Qualifying, Sprint oder Rennen startet, öffnet sich das Live-Cockpit automatisch.
+            </p>
+          </div>
+          <div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setSessionSheetOpen(true)}
+            >
+              Archiv-Session manuell öffnen
+            </button>
+          </div>
+        </div>
+      ) : loading && !overview ? (
         <div className="panel muted-text">
           Lade F1-Session-Daten (Fahrer, Runden, Minisektoren, Stints, Wetter)…
         </div>
@@ -471,6 +619,22 @@ export function Formula1View({
           ))}
         </div>
 
+        <button
+          type="button"
+          className={`sheet-list-item ${!isManualSelection ? "active" : ""}`}
+          onClick={switchToAutoLiveF1}
+        >
+          <div>
+            <div className="kpi-label" style={{ color: "var(--sport-accent)" }}>Empfohlen · Standard</div>
+            <div style={{ fontWeight: 700, fontSize: "0.88rem", marginTop: 2 }}>
+              Auto-Live (automatisch bei Session-Start)
+            </div>
+          </div>
+          <span className={`pill ${activeLiveSession ? "live" : "blue"}`}>
+            {activeLiveSession ? "Live" : "Auto"}
+          </span>
+        </button>
+
         <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
           {filteredSessions.map((s) => (
             <button
@@ -478,6 +642,7 @@ export function Formula1View({
               type="button"
               className={`sheet-list-item ${s.sessionKey === sessionKey ? "active" : ""}`}
               onClick={() => {
+                setIsManualSelection(true);
                 setSessionKey(s.sessionKey);
                 setSelectedLap(null);
                 setSessionSheetOpen(false);

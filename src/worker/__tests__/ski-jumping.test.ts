@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { matchHillProfile, SKI_JUMPING_HILLS } from "../../shared/hills";
 import {
   buildHillWindSensors,
+  extractFisCodexFromHtml,
   extractJudgeScores,
   parseFollowPdaHtml,
   parseLiveXmlVersion,
   parseResultsPdaHtml,
   parseStartlistPdaHtml,
+  resolveBaseEventStatus,
 } from "../sports/ski-jumping";
 
 describe("FIS Ski Jumping live parsers", () => {
@@ -206,5 +208,20 @@ describe("FIS Ski Jumping live parsers", () => {
     expect(matchHillProfile("Planica (SLO)").isSkiFlying).toBe(true);
     expect(matchHillProfile("Zhangjiakou (CHN)").towerStyle).toBe("snow-ruyi");
     expect(matchHillProfile("Wisla (POL)").hasBridgeOutrun).toBe(true);
+  });
+
+  it("extracts FIS codex from race HTML and normalizes base event status by time", () => {
+    expect(
+      extractFisCodexFromHtml('window.fisProperties = {"competitionCodex":21,"eventId":63027};'),
+    ).toBe("0021");
+    expect(extractFisCodexFromHtml('<span class="event-details__field">CODEX: 0011</span>')).toBe(
+      "0011",
+    );
+
+    const now = Date.parse("2026-12-13T10:30:00Z"); // 11:30 CET
+    // Zukünftiges Event (13:00 CET) bleibt IMMER "upcoming", selbst bei false-positive hasResults=true!
+    expect(resolveBaseEventStatus("2026-12-13T12:00:00Z", "2026-12-13", true, now)).toBe("upcoming");
+    // Gestriges Event wird IMMER "finished", selbst wenn Preset noch "upcoming" hatte!
+    expect(resolveBaseEventStatus("2026-12-12T14:40:00Z", "2026-12-12", false, now)).toBe("finished");
   });
 });

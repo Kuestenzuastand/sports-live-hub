@@ -22,6 +22,28 @@ const USER_AGENT = "Mozilla/5.0 (compatible; SportsLiveHub/1.1)";
 
 const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
   {
+    codex: "0021",
+    label: "Titisee-Neustadt – Damen Einzel HS142 (So 13.12.)",
+    place: "Titisee-Neustadt (GER)",
+    date: "2026-12-13",
+    startUtc: "2026-12-13T12:00:00Z",
+    gender: "l",
+    hillSize: 142,
+    kPoint: 125,
+    status: "upcoming",
+  },
+  {
+    codex: "0011",
+    label: "Titisee-Neustadt – Herren Einzel HS142 (So 13.12.)",
+    place: "Titisee-Neustadt (GER)",
+    date: "2026-12-13",
+    startUtc: "2026-12-13T14:30:00Z",
+    gender: "m",
+    hillSize: 142,
+    kPoint: 125,
+    status: "upcoming",
+  },
+  {
     codex: "0321",
     label: "Titisee-Neustadt – Herren Team HS142 (Fr 11.12.)",
     place: "Titisee-Neustadt (GER)",
@@ -30,7 +52,7 @@ const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
     gender: "m",
     hillSize: 142,
     kPoint: 125,
-    status: "upcoming",
+    status: "finished",
   },
   {
     codex: "0019",
@@ -54,7 +76,7 @@ const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
     isQualification: true,
     hillSize: 142,
     kPoint: 125,
-    status: "upcoming",
+    status: "finished",
   },
   {
     codex: "0020",
@@ -65,7 +87,7 @@ const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
     gender: "l",
     hillSize: 142,
     kPoint: 125,
-    status: "upcoming",
+    status: "finished",
   },
   {
     codex: "0010",
@@ -76,7 +98,7 @@ const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
     gender: "m",
     hillSize: 142,
     kPoint: 125,
-    status: "upcoming",
+    status: "finished",
   },
   {
     codex: "0017",
@@ -99,6 +121,96 @@ const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
     status: "finished",
   },
 ];
+
+const raceCodexMemCache = new Map<string, { codex: string | null; expiresAt: number }>();
+
+export function extractFisCodexFromHtml(html: string): string | null {
+  const m =
+    html.match(/"competitionCodex"\s*:\s*(\d{1,4})/i) ??
+    html.match(/CODEX:\s*(\d{1,4})/i) ??
+    html.match(/live\.fis(?:-ski\.com|\.novius\.net)\/jp-(\d{3,4})\//i);
+  if (!m?.[1]) return null;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return String(num).padStart(4, "0");
+}
+
+async function resolveFisCodexFromRaceId(raceId: string): Promise<string | null> {
+  const now = Date.now();
+  const memHit = raceCodexMemCache.get(raceId);
+  if (memHit && memHit.expiresAt > now) return memHit.codex;
+
+  const edgeKey = new Request(`https://cache.sports-live-hub.internal/fis-codex/jp/${raceId}`);
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (cache) {
+      const hit = await cache.match(edgeKey);
+      if (hit) {
+        const payload = (await hit.json()) as { codex?: string | null };
+        const codex = payload.codex ?? null;
+        raceCodexMemCache.set(raceId, { codex, expiresAt: now + 12 * 3600_000 });
+        return codex;
+      }
+    }
+  } catch {
+    // Ignore edge cache errors in tests
+  }
+
+  try {
+    const resp = await fetch(
+      `https://www.fis-ski.com/DB/general/results.html?sectorcode=JP&raceid=${encodeURIComponent(raceId)}`,
+      { headers: { "User-Agent": USER_AGENT } },
+    );
+    if (!resp.ok) return null;
+    const html = await resp.text();
+    const codex = extractFisCodexFromHtml(html);
+    raceCodexMemCache.set(raceId, { codex, expiresAt: now + 12 * 3600_000 });
+    try {
+      const cache = (caches as unknown as { default?: Cache }).default;
+      if (cache && codex) {
+        await cache.put(
+          edgeKey,
+          new Response(JSON.stringify({ codex }), {
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "public, max-age=43200",
+            },
+          }),
+        );
+      }
+    } catch {
+      // Ignore
+    }
+    return codex;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bestimmt den Basis-Status ("upcoming" | "finished") zeitbasiert und robust:
+ * - Zukünftige Bewerbe (startUtc > nowMs) sind IMMER "upcoming" (auch wenn status.json vorab hasResults=true meldet).
+ * - Klar vergangene Bewerbe (startUtc + 6h < nowMs oder date < todayStr) sind IMMER "finished".
+ */
+export function resolveBaseEventStatus(
+  startUtc: string | null | undefined,
+  date: string,
+  hasResults: boolean,
+  nowMs = Date.now(),
+): "upcoming" | "finished" {
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  if (startUtc) {
+    const startMs = Date.parse(startUtc);
+    if (Number.isFinite(startMs)) {
+      if (startMs > nowMs) return "upcoming";
+      if (nowMs > startMs + 6 * 3600_000) return "finished";
+      return hasResults ? "finished" : "upcoming";
+    }
+  }
+  if (date > todayStr) return "upcoming";
+  if (date < todayStr) return "finished";
+  return hasResults ? "finished" : "upcoming";
+}
 
 function stripTags(html: string): string {
   return html
@@ -932,12 +1044,39 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
   const nowMs = Date.now();
   const todayStr = new Date(nowMs).toISOString().slice(0, 10);
 
-  const nextUpcoming =
-    schedule.find((s) => {
-      if (s.hasResults) return false;
-      if (s.startUtc) return Date.parse(s.startUtc) > nowMs - 2 * 3600_000;
-      return s.date >= todayStr;
-    }) ?? null;
+  // Für nahe Bewerbe (heute ± 2 Tage), bei denen status.json noch keinen Codex liefert,
+  // den offiziellen FIS-Codex on-the-fly aus der FIS-Ergebnisseite auflösen (12h Edge-Cache).
+  const nearMissingCodex = schedule.filter((s) => {
+    if (s.codex || !s.raceId) return false;
+    if (s.startUtc) {
+      const startMs = Date.parse(s.startUtc);
+      if (Number.isFinite(startMs)) {
+        return startMs >= nowMs - 18 * 3600_000 && startMs <= nowMs + 72 * 3600_000;
+      }
+    }
+    return s.date >= todayStr && s.date <= new Date(nowMs + 48 * 3600_000).toISOString().slice(0, 10);
+  });
+
+  if (nearMissingCodex.length > 0) {
+    await Promise.all(
+      nearMissingCodex.slice(0, 8).map(async (item) => {
+        const resolved = await resolveFisCodexFromRaceId(item.raceId);
+        if (resolved) item.codex = resolved;
+      }),
+    );
+  }
+
+  // Zukünftige Bewerbe (startUtc > nowMs) dürfen nie durch false-positive hasResults übersprungen werden!
+  for (const s of schedule) {
+    if (s.startUtc) {
+      const startMs = Date.parse(s.startUtc);
+      if (Number.isFinite(startMs) && startMs > nowMs) {
+        s.hasResults = false;
+      }
+    } else if (s.date > todayStr) {
+      s.hasResults = false;
+    }
+  }
 
   const presetMap = new Map<string, SkiJumpingPresetEvent>();
   for (const s of schedule) {
@@ -945,7 +1084,7 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
     const hill = matchHillProfile(s.place);
     const gLabel = s.gender === "m" ? "Herren" : s.gender === "l" ? "Damen" : "Mixed";
     const dateDe = s.date.split("-").reverse().slice(0, 2).join(".");
-    const status: SkiJumpingPresetEvent["status"] = s.hasResults ? "finished" : "upcoming";
+    const status = resolveBaseEventStatus(s.startUtc, s.date, s.hasResults, nowMs);
     presetMap.set(s.codex, {
       codex: s.codex,
       label: `${s.place} – ${gLabel} ${s.discipline} (${dateDe})`,
@@ -963,29 +1102,65 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
 
   for (const p of PRESET_EVENTS) {
     if (!presetMap.has(p.codex)) {
-      presetMap.set(p.codex, p);
+      presetMap.set(p.codex, {
+        ...p,
+        status: resolveBaseEventStatus(p.startUtc, p.date, p.status === "finished", nowMs),
+      });
     }
   }
 
   const allPresets = [...presetMap.values()];
 
-  // Nur Events im aktuellen Live-Zeitfenster (heute bzw. startUtc - 90 Min. bis +6 Std.) per live.xml als LIVE markieren,
-  // damit vorab von der FIS angelegte morgige Dateien nicht fälschlich als LIVE erscheinen!
+  // Nur Events im aktuellen Live-Zeitfenster (heute bzw. startUtc - 90 Min. bis +6 Std.) per live.xml (und Berkutschi-Fallback) als LIVE prüfen!
   const presets = await Promise.all(
     allPresets.map(async (p) => {
-      const inLiveWindow = p.startUtc
-        ? (() => {
-            const startMs = Date.parse(p.startUtc);
-            return Number.isFinite(startMs) && nowMs >= startMs - 90 * 60_000 && nowMs <= startMs + 6 * 3600_000;
-          })()
+      const startMs = p.startUtc ? Date.parse(p.startUtc) : NaN;
+      const hasStart = Number.isFinite(startMs);
+      const inLiveWindow = hasStart
+        ? nowMs >= startMs - 90 * 60_000 && nowMs <= startMs + 6 * 3600_000
         : p.date === todayStr;
       if (!inLiveWindow) return p;
+
       const xmlRes = await fetchFisResource(`/jp-${p.codex}/live.xml`);
-      if (!xmlRes.text) return p;
-      const { isLiveActive } = parseLiveXmlVersion(xmlRes.text, xmlRes.lastModifiedMs, nowMs);
-      return isLiveActive ? { ...p, status: "live" as const } : p;
+      if (xmlRes.text) {
+        const { isLiveActive } = parseLiveXmlVersion(xmlRes.text, xmlRes.lastModifiedMs, nowMs);
+        if (isLiveActive) return { ...p, status: "live" as const };
+        // live.xml existiert bereits, ist aber älter als 25 Min. und hat Flag 5 → Bewerb ist beendet
+        if (hasStart && nowMs > startMs + 45 * 60_000) {
+          return { ...p, status: "finished" as const };
+        }
+        return p;
+      }
+
+      // Fallback falls live.xml gerade noch 404 ist, aber Berkutschi schon einen aktiven Springer meldet (z. B. direkt zum Start)
+      const inTightStartWindow = hasStart
+        ? nowMs >= startMs - 45 * 60_000 && nowMs <= startMs + 4 * 3600_000
+        : p.date === todayStr;
+      if (inTightStartWindow) {
+        const bk = await fetchBerkutschiJson<BerkutschiEventPayload>(`/events/${Number(p.codex)}.json`);
+        if (bk?.data?.current) {
+          return { ...p, status: "live" as const };
+        }
+      }
+      return p;
     }),
   );
+
+  const liveCodices = new Set(presets.filter((p) => p.status === "live").map((p) => p.codex));
+  const finishedCodices = new Set(presets.filter((p) => p.status === "finished").map((p) => p.codex));
+
+  const nextUpcoming =
+    schedule.find((s) => {
+      if (s.codex && (liveCodices.has(s.codex) || finishedCodices.has(s.codex))) return false;
+      if (s.startUtc) {
+        const startMs = Date.parse(s.startUtc);
+        if (Number.isFinite(startMs)) {
+          if (startMs > nowMs) return true;
+          return !s.hasResults && startMs > nowMs - 45 * 60_000;
+        }
+      }
+      return !s.hasResults && s.date >= todayStr;
+    }) ?? null;
 
   presets.sort((a, b) => {
     const order = { live: 0, upcoming: 1, finished: 2 };

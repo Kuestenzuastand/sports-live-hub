@@ -65,7 +65,7 @@ export default {
         const payload = await fetchSkiJumpingEvents(
           env.SKI_CALENDAR_STATUS_URL || DEFAULT_CALENDAR_STATUS_URL,
         );
-        return jsonResponse(payload, 200, 60);
+        return jsonResponse(payload, 200, 15);
       }
 
       const sjMatch = pathname.match(/^\/api\/v1\/ski-jumping\/live\/(\d{1,5})$/);
@@ -81,10 +81,11 @@ export default {
           : undefined;
 
       if (pathname === "/api/v1/f1/sessions") {
-        const year = Number(searchParams.get("year") ?? "2026");
-        const safeYear = Number.isFinite(year) && year >= 2023 && year <= 2030 ? year : 2026;
+        const year = Number(searchParams.get("year") ?? String(new Date().getUTCFullYear()));
+        const safeYear = Number.isFinite(year) && year >= 2023 && year <= 2030 ? year : new Date().getUTCFullYear();
         const sessions = await fetchF1Sessions(safeYear, f1Auth);
-        return jsonResponse({ year: safeYear, sessions }, 200, 300);
+        const isCurrentYear = safeYear === new Date().getUTCFullYear();
+        return jsonResponse({ year: safeYear, sessions }, 200, isCurrentYear ? 30 : 300);
       }
 
       const f1OverviewMatch = pathname.match(/^\/api\/v1\/f1\/session\/(\d+)\/overview$/);

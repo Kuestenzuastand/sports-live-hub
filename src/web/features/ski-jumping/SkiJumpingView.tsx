@@ -62,12 +62,30 @@ function formatTimeDe(iso: string | null): string {
 function formatCountdown(targetIso: string | null, nowMs: number): string {
   if (!targetIso) return "Zeit folgt";
   const diffSec = Math.floor((Date.parse(targetIso) - nowMs) / 1000);
-  if (diffSec <= 0) return "Läuft";
+  if (diffSec <= 0) return "Startet…";
   const d = Math.floor(diffSec / 86400);
   const h = Math.floor((diffSec % 86400) / 3600);
   const m = Math.floor((diffSec % 3600) / 60);
+  const s = diffSec % 60;
   if (d > 0) return `${d}T ${h}h`;
-  return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  return `${m}m ${String(s).padStart(2, "0")}s`;
+}
+
+function formatStartLabelDe(iso: string | null, dateStr: string, nowMs: number): string {
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  const tomorrowStr = new Date(nowMs + 86400_000).toISOString().slice(0, 10);
+  const dayPrefix =
+    dateStr === todayStr
+      ? "Heute"
+      : dateStr === tomorrowStr
+        ? "Morgen"
+        : dateStr.split("-").reverse().slice(0, 2).join(".");
+  if (!iso) return dayPrefix;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return dayPrefix;
+  const timeStr = d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  return `${dayPrefix}, ${timeStr} Uhr`;
 }
 
 export function SkiJumpingView({
@@ -78,9 +96,13 @@ export function SkiJumpingView({
   tvMode,
 }: Props) {
   const [eventsMeta, setEventsMeta] = useState<SkiJumpingEventsPayload | null>(null);
-  const [codex, setCodex] = useState<string>("0017");
+  const [eventsLoaded, setEventsLoaded] = useState<boolean>(false);
+  const [lastEventsCheckAt, setLastEventsCheckAt] = useState<string | null>(null);
+  // Standardmäßig Auto-Live: `codex === null` solange kein Bewerb live ist (kein automatisches Archiv!)
+  const [codex, setCodex] = useState<string | null>(null);
+  const [isManualSelection, setIsManualSelection] = useState<boolean>(false);
   const [rawData, setRawData] = useState<SkiJumpingLivePayload | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
   const [isFetching, setIsFetching] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [favNations, setFavNations] = useState<string[]>([]);
@@ -105,18 +127,61 @@ export function SkiJumpingView({
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    getSkiJumpingEvents()
-      .then((res) => {
-        setEventsMeta(res);
-        const livePreset = res.presets.find((p) => p.status === "live");
-        if (livePreset) setCodex(livePreset.codex);
-      })
-      .catch(() => {});
+  const isManualRef = useRef(isManualSelection);
+  isManualRef.current = isManualSelection;
+  const codexRef = useRef(codex);
+  codexRef.current = codex;
+  const audioAlertsRef = useRef(audioAlertsEnabled);
+  audioAlertsRef.current = audioAlertsEnabled;
+  const eventsLoadedRef = useRef(eventsLoaded);
+  eventsLoadedRef.current = eventsLoaded;
+
+  const refreshEvents = useCallback(async () => {
+    try {
+      const res = await getSkiJumpingEvents();
+      setEventsMeta(res);
+      setEventsLoaded(true);
+      setLastEventsCheckAt(new Date().toISOString());
+
+      const livePreset = res.presets.find((p) => p.status === "live") ?? null;
+      if (!isManualRef.current) {
+        if (livePreset) {
+          if (codexRef.current !== livePreset.codex) {
+            setCodex(livePreset.codex);
+            setHillOverrideId("auto");
+            if (codexRef.current !== null || eventsLoadedRef.current) {
+              if (audioAlertsRef.current) playAlertTone("favorite");
+              setActiveAlert({
+                id: `live-start-${livePreset.codex}`,
+                kind: "favorite",
+                title: `Live gestartet · ${livePreset.place}`,
+                detail: livePreset.label,
+                createdAt: Date.now(),
+              });
+            }
+          }
+        } else if (codexRef.current !== null) {
+          // Kein Bewerb mehr live im Auto-Modus → zurück in sauberen Standby (kein Archiv!)
+          setCodex(null);
+          setRawData(null);
+        }
+      }
+    } catch {
+      setEventsLoaded(true);
+    }
   }, []);
 
+  useEffect(() => {
+    refreshEvents();
+  }, [refreshEvents]);
+
+  const activeLivePreset = useMemo(
+    () => eventsMeta?.presets.find((p) => p.status === "live") ?? null,
+    [eventsMeta],
+  );
+
   const selectedPreset = useMemo(
-    () => eventsMeta?.presets.find((p) => p.codex === codex) ?? null,
+    () => (codex ? eventsMeta?.presets.find((p) => p.codex === codex) ?? null : null),
     [eventsMeta, codex],
   );
 
@@ -127,6 +192,12 @@ export function SkiJumpingView({
   }, [selectedPreset?.gender, rawData?.eventTitle]);
 
   const loadLive = useCallback(async () => {
+    if (!codex) {
+      setRawData(null);
+      setLoading(false);
+      setIsFetching(false);
+      return;
+    }
     setIsFetching(true);
     setError(null);
     try {
@@ -141,19 +212,33 @@ export function SkiJumpingView({
   }, [codex]);
 
   useEffect(() => {
+    if (!codex) {
+      setRawData(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
     setLoading(true);
     setExpandedBib(null);
     loadLive();
-  }, [loadLive]);
+  }, [codex, loadLive]);
 
   const liveMode: LiveDataMode = useMemo(() => {
+    if (!codex) return "standby";
     if (rawData?.isLiveActive) return "live";
     if (selectedPreset?.status === "upcoming") return "standby";
     if (rawData && rawData.standings.length === 0) return "standby";
     return "archive";
-  }, [rawData, selectedPreset]);
+  }, [codex, rawData, selectedPreset]);
 
-  const pollIntervalSec = liveMode === "live" ? 3 : liveMode === "standby" ? 15 : null;
+  // Kontinuierliche Auto-Discovery: prüft alle 20s im Standby (und alle 45s während Live), ob ein Bewerb startet/wechselt!
+  useEffect(() => {
+    const intervalMs = liveMode === "live" ? 45_000 : 20_000;
+    const id = window.setInterval(() => refreshEvents(), intervalMs);
+    return () => window.clearInterval(id);
+  }, [liveMode, refreshEvents]);
+
+  const pollIntervalSec = !codex ? null : liveMode === "live" ? 3 : liveMode === "standby" ? 15 : null;
 
   useEffect(() => {
     if (!pollIntervalSec) return;
@@ -165,7 +250,7 @@ export function SkiJumpingView({
     displayedData: data,
     pendingSnapshots,
     isHoldingForDelay,
-  } = useTvDelayBuffer(rawData, tvDelaySec, liveMode === "live", `sj-${codex}`);
+  } = useTvDelayBuffer(rawData, tvDelaySec, liveMode === "live", `sj-${codex ?? "standby"}`);
 
   const favoriteQueue = useMemo(() => {
     if (!data) return [];
@@ -263,13 +348,36 @@ export function SkiJumpingView({
   }, [gwcGender, eventsMeta, data, selectedPreset]);
 
   const filteredPresets = useMemo(() => {
-    const all = eventsMeta?.presets ?? [
-      { codex: "0017", label: "Wisla – Damen Einzel HS134", place: "Wisla", date: "2026-12-04", hillSize: 134, kPoint: 120, status: "finished" as const },
-    ];
+    const all = eventsMeta?.presets ?? [];
     const q = eventSearch.trim().toLowerCase();
     if (!q) return all;
     return all.filter((p) => p.label.toLowerCase().includes(q) || p.place.toLowerCase().includes(q));
   }, [eventsMeta, eventSearch]);
+
+  const upcomingPresets = useMemo(
+    () => (eventsMeta?.presets ?? []).filter((p) => p.status === "upcoming").slice(0, 4),
+    [eventsMeta],
+  );
+
+  const selectManualCodex = (nextCodex: string) => {
+    setIsManualSelection(true);
+    setCodex(nextCodex);
+    setHillOverrideId("auto");
+    setEventSheetOpen(false);
+  };
+
+  const switchToAutoLive = () => {
+    setIsManualSelection(false);
+    setHillOverrideId("auto");
+    setEventSheetOpen(false);
+    if (activeLivePreset) {
+      setCodex(activeLivePreset.codex);
+    } else {
+      setCodex(null);
+      setRawData(null);
+    }
+    refreshEvents();
+  };
 
   const toggleNation = (nat: string) => {
     setFavNations((prev) =>
@@ -296,27 +404,38 @@ export function SkiJumpingView({
           </span>
           <div style={{ minWidth: 0 }}>
             <div className="stage-event-title">
-              {selectedPreset?.place ?? data?.eventPlace ?? "Skispringen"} · HS{activeHill.hillSize}
+              {codex
+                ? `${selectedPreset?.place ?? data?.eventPlace ?? "Skispringen"} · HS${activeHill.hillSize}`
+                : "Kein Bewerb live"}
             </div>
             <div className="stage-event-meta">
-              {selectedPreset?.label ?? data?.eventTitle ?? "FIS Weltcup"}
+              {codex
+                ? selectedPreset?.label ?? data?.eventTitle ?? "FIS Weltcup"
+                : "Auto-Live aktiv · wechselt automatisch bei Bewerbsstart"}
             </div>
           </div>
           <IconChevronDown size={15} style={{ color: "var(--muted)", flexShrink: 0 }} />
         </button>
 
         <div className="stage-actions">
+          {isManualSelection && (
+            <button
+              type="button"
+              className="btn active-live"
+              style={{ fontSize: "0.73rem", padding: "0.3rem 0.6rem" }}
+              onClick={switchToAutoLive}
+              title="Zurück zu Auto-Live (zeigt automatisch nur laufende Bewerbe)"
+            >
+              Auto-Live
+            </button>
+          )}
+
           {nextEv && !tvMode && (
             <button
               type="button"
               className="btn"
               style={{ fontSize: "0.73rem", padding: "0.3rem 0.55rem" }}
-              onClick={() => {
-                if (nextEv.codex) {
-                  setCodex(nextEv.codex);
-                  setHillOverrideId("auto");
-                }
-              }}
+              onClick={() => setEventSheetOpen(true)}
               title={`Nächstes Springen: ${nextEv.place} (${nextEv.discipline})`}
             >
               <IconClock size={13} style={{ color: "var(--sport-accent)" }} />
@@ -333,13 +452,16 @@ export function SkiJumpingView({
           )}
 
           <span className="num muted-text hide-mobile" style={{ fontSize: "0.72rem", display: tvMode ? "none" : undefined }}>
-            {isFetching ? "Lädt…" : formatTimeDe(data?.fetchedAt ?? null)}
+            {isFetching ? "Lädt…" : formatTimeDe(data?.fetchedAt ?? lastEventsCheckAt)}
           </span>
 
           <button
             type="button"
             className="icon-btn"
-            onClick={loadLive}
+            onClick={() => {
+              refreshEvents();
+              if (codex) loadLive();
+            }}
             disabled={isFetching}
             aria-label="Aktualisieren"
           >
@@ -347,6 +469,29 @@ export function SkiJumpingView({
           </button>
         </div>
       </div>
+
+      {/* Live-Banner wenn manuell ein Archiv offen ist, während ein echter Bewerb startet */}
+      {isManualSelection && activeLivePreset && activeLivePreset.codex !== codex && (
+        <div
+          className="alert-toast"
+          style={{ borderLeftColor: "var(--green)", background: "rgba(0, 210, 122, 0.1)" }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+            <span className="pill live">
+              <span className="pulse-dot" /> Live gestartet
+            </span>
+            <strong>{activeLivePreset.label}</strong>
+          </div>
+          <button
+            type="button"
+            className="btn primary"
+            style={{ fontSize: "0.74rem", padding: "0.28rem 0.65rem" }}
+            onClick={switchToAutoLive}
+          >
+            Jetzt zu Live wechseln
+          </button>
+        </div>
+      )}
 
       {activeAlert && (
         <div className="alert-toast">
@@ -496,6 +641,84 @@ export function SkiJumpingView({
                 </div>
               );
             })}
+          </div>
+        </div>
+      ) : !eventsLoaded ? (
+        <div className="panel muted-text">Prüfe laufende FIS-Live-Bewerbe…</div>
+      ) : !codex ? (
+        <div
+          className="panel"
+          style={{
+            padding: "1.6rem 1.25rem",
+            display: "flex",
+            flexDirection: "column",
+            gap: "1rem",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+            <span className="status-badge standby">
+              <span className="pulse-dot" /> Auto-Live · Standby
+            </span>
+            <span className="num muted-text" style={{ fontSize: "0.74rem" }}>
+              Prüft automatisch alle 20 s · Stand {formatTimeDe(lastEventsCheckAt)}
+            </span>
+          </div>
+
+          <div>
+            <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.45rem", fontWeight: 800, margin: 0 }}>
+              Aktuell läuft kein Skisprung-Bewerb
+            </h2>
+            <p className="muted-text" style={{ fontSize: "0.84rem", margin: "0.35rem 0 0" }}>
+              Sobald ein Bewerb startet, schaltet die Ansicht automatisch auf Live um – ohne manuelles Auswählen.
+            </p>
+          </div>
+
+          {upcomingPresets.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+              <div className="kpi-label">Nächste geplante Bewerbe</div>
+              {upcomingPresets.map((up) => (
+                <div
+                  key={up.codex}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.75rem",
+                    padding: "0.65rem 0.85rem",
+                    borderRadius: "9px",
+                    background: "var(--bg-elev)",
+                    border: "1px solid var(--border)",
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>{up.label}</div>
+                    <div className="muted-text num" style={{ fontSize: "0.74rem", marginTop: "2px" }}>
+                      {formatStartLabelDe(up.startUtc ?? null, up.date, nowMs)} · K{up.kPoint} / HS{up.hillSize}
+                    </div>
+                  </div>
+                  <span className="pill blue num" style={{ flexShrink: 0 }}>
+                    {formatCountdown(up.startUtc ?? null, nowMs)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.15rem" }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setEventSheetOpen(true)}
+            >
+              Archiv / Bewerb manuell öffnen
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => onChangeTab("gwc")}
+            >
+              <IconTrophy size={14} /> Gesamtweltcup
+            </button>
           </div>
         </div>
       ) : loading && !data ? (
@@ -939,15 +1162,34 @@ export function SkiJumpingView({
         subtitle={`${eventsMeta?.presets.length ?? 0} synchronisierte FIS-Events`}
         onClose={() => setEventSheetOpen(false)}
       >
+        <button
+          type="button"
+          className={`sheet-list-item ${!isManualSelection ? "active" : ""}`}
+          onClick={switchToAutoLive}
+        >
+          <div>
+            <div className="kpi-label" style={{ color: "var(--sport-accent)" }}>Empfohlen · Standard</div>
+            <div style={{ fontWeight: 700, fontSize: "0.9rem", marginTop: 2 }}>
+              Auto-Live (automatisch bei Bewerbsstart)
+            </div>
+            <div className="muted-text" style={{ fontSize: "0.72rem", marginTop: 2 }}>
+              {activeLivePreset
+                ? `Aktiv: ${activeLivePreset.label}`
+                : "Standby bis der nächste Bewerb live geht"}
+            </div>
+          </div>
+          <span className={`pill ${activeLivePreset ? "live" : "blue"}`}>
+            {activeLivePreset ? "Live" : "Auto"}
+          </span>
+        </button>
+
         {nextEv && (
           <button
             type="button"
-            className="sheet-list-item active"
+            className="sheet-list-item"
             onClick={() => {
               if (nextEv.codex) {
-                setCodex(nextEv.codex);
-                setHillOverrideId("auto");
-                setEventSheetOpen(false);
+                selectManualCodex(nextEv.codex);
               }
             }}
           >
@@ -955,6 +1197,9 @@ export function SkiJumpingView({
               <div className="kpi-label" style={{ color: "var(--sport-accent)" }}>Nächstes Springen</div>
               <div style={{ fontWeight: 700, fontSize: "0.9rem", marginTop: 2 }}>
                 {nextEv.place} ({nextEv.country}) · {nextEv.discipline}
+              </div>
+              <div className="muted-text num" style={{ fontSize: "0.72rem", marginTop: 2 }}>
+                {formatStartLabelDe(nextEv.startUtc, nextEv.date, nowMs)}
               </div>
             </div>
             <span className="pill blue num">{formatCountdown(nextEv.startUtc, nowMs)}</span>
@@ -992,11 +1237,7 @@ export function SkiJumpingView({
                 key={p.codex}
                 type="button"
                 className={`sheet-list-item ${p.codex === codex ? "active" : ""}`}
-                onClick={() => {
-                  setCodex(p.codex);
-                  setHillOverrideId("auto");
-                  setEventSheetOpen(false);
-                }}
+                onClick={() => selectManualCodex(p.codex)}
               >
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontSize: "0.84rem" }}>{p.label}</div>
