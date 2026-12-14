@@ -35,6 +35,7 @@ import { HillWindVisualizer } from "./HillWindVisualizer";
 import { MarkerControls } from "./MarkerPopover";
 import { MARKER_COLOR_PRESETS, useJumperMarkers } from "./markers";
 import { SkiJumpingTacticsPanel } from "./SkiJumpingTacticsPanel";
+import { useBerkutschiLiveStream } from "./useBerkutschiLiveStream";
 
 export type SkiTab = "live" | "tactics" | "ko" | "gwc";
 
@@ -246,11 +247,51 @@ export function SkiJumpingView({
     return () => window.clearInterval(id);
   }, [pollIntervalSec, loadLive]);
 
+  const resolvedHillSize = rawData?.hillSize ?? selectedPreset?.hillSize ?? 134;
+  const bkStream = useBerkutschiLiveStream(
+    codex,
+    liveMode === "live",
+    resolvedHillSize,
+    rawData?.currentJumper ?? null,
+  );
+
+  // Wenn TV-Delay auf 0s steht und der WebSocket ein frischeres Echtzeit-Paket als HTTP liefert,
+  // patchen wir Wind, Ampel, Anlauf & Weite direkt ohne 3-Sekunden-Verzögerung!
+  const effectiveRawData = useMemo(() => {
+    if (!rawData || !bkStream.livePatch || liveMode !== "live") return rawData;
+    const fetchedMs = Date.parse(rawData.fetchedAt);
+    if (Number.isFinite(fetchedMs) && bkStream.livePatch.receivedAtMs <= fetchedMs) {
+      return rawData;
+    }
+    const p = bkStream.livePatch;
+    const baseCur = rawData.currentJumper;
+    const nextJumper = baseCur
+      ? {
+          ...baseCur,
+          bib: p.bib ?? baseCur.bib,
+          name: p.name ?? baseCur.name,
+          nation: p.nation ?? baseCur.nation,
+          light: p.light ?? baseCur.light,
+          gate: p.gate ?? baseCur.gate,
+          toBeatMeters: p.toBeatMeters ?? baseCur.toBeatMeters,
+          windMs: p.windMs ?? baseCur.windMs,
+          windComp: p.windComp ?? baseCur.windComp,
+          speedKmh: p.speedKmh ?? baseCur.speedKmh,
+          lastDistM: p.lastDistM ?? baseCur.lastDistM,
+        }
+      : null;
+    return {
+      ...rawData,
+      currentJumper: nextJumper,
+      windAverageMs: p.windMs ?? rawData.windAverageMs,
+    };
+  }, [rawData, bkStream.livePatch, liveMode]);
+
   const {
     displayedData: data,
     pendingSnapshots,
     isHoldingForDelay,
-  } = useTvDelayBuffer(rawData, tvDelaySec, liveMode === "live", `sj-${codex ?? "standby"}`);
+  } = useTvDelayBuffer(effectiveRawData, tvDelaySec, liveMode === "live", `sj-${codex ?? "standby"}`);
 
   const favoriteQueue = useMemo(() => {
     if (!data) return [];
@@ -751,7 +792,13 @@ export function SkiJumpingView({
             <div className="split-sj-cockpit">
               {/* LINKE STAGE: Schanze + Broadcast Lower-Third + Startreihenfolge */}
               <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem", minWidth: 0 }}>
-                <HillWindVisualizer data={data} hill={activeHill} />
+                <HillWindVisualizer
+                  data={data}
+                  hill={activeHill}
+                  flightReconstruction={tvDelaySec === 0 ? bkStream.flightReconstruction : null}
+                  streamStatus={bkStream.status}
+                  streamPackets={bkStream.packetsReceived}
+                />
 
                 {/* Offizielle FIS Jury- / Ticker-Meldung (z. B. "FINAL ROUND scheduled for 17:16 CET") */}
                 {data.tickerMessages.length > 0 && (

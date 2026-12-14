@@ -1,11 +1,20 @@
+import { useMemo } from "react";
 import type { SkiJumpingHillProfile } from "../../../shared/hills";
 import type { SkiJumpingLivePayload, WindSensorReading } from "../../../shared/ski-jumping";
+import {
+  estimateRoundSlopeProfile,
+  type FlightReconstructionSnapshot,
+} from "../../../shared/wind-reconstruction";
 import { IconMountain, IconWind } from "../../components/Icons";
 import { hillMeterValue } from "./analytics";
+import type { BerkutschiStreamStatus } from "./useBerkutschiLiveStream";
 
 interface Props {
   data: SkiJumpingLivePayload;
   hill: SkiJumpingHillProfile;
+  flightReconstruction?: FlightReconstructionSnapshot | null;
+  streamStatus?: BerkutschiStreamStatus;
+  streamPackets?: number;
 }
 
 function sensorColor(dir: WindSensorReading["direction"]): string {
@@ -323,7 +332,13 @@ function SkiJumpTowerArchitecture({ hill }: { hill: SkiJumpingHillProfile }) {
  * mit geschwungener verschneiter Aufsprung-Schüssel, Tannenreisig-Weitenmarkierungen,
  * Sprungrichterturm, charakteristischem Schanzenturm und 5 Windmessern links & rechts.
  */
-export function HillWindVisualizer({ data, hill }: Props) {
+export function HillWindVisualizer({
+  data,
+  hill,
+  flightReconstruction = null,
+  streamStatus = "idle",
+  streamPackets = 0,
+}: Props) {
   const jumper = data.currentJumper;
   const hillSize = hill.hillSize || data.hillSize || 134;
   const kPoint = hill.kPoint || data.kPoint || Math.round(hillSize * 0.89);
@@ -332,6 +347,12 @@ export function HillWindVisualizer({ data, hill }: Props) {
   const deltaVsToBeat =
     jumpedM !== null && toBeatM !== null ? Number((jumpedM - toBeatM).toFixed(1)) : null;
   const avgWind = data.windAverageMs ?? 0;
+
+  const hasLiveZones = Boolean(flightReconstruction?.hasLiveZoneReconstruction);
+  const roundSlopeProfile = useMemo(
+    () => estimateRoundSlopeProfile(data.standings, data.windHistory, kPoint, hillSize),
+    [data.standings, data.windHistory, kPoint, hillSize],
+  );
 
   // Geschwungene Aufsprung-Schüssel: startet unter dem Vorbau (y = 196, halbbreite 38px)
   // und öffnet sich parabolisch-bauchig bis in den breiten Stadion-Auslauf (y = 414, halbbreite 222px)
@@ -427,13 +448,34 @@ export function HillWindVisualizer({ data, hill }: Props) {
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-          {data.isLiveActive ? (
+          {hasLiveZones && flightReconstruction ? (
             <span
-              className="pill live"
-              title="Offizielles FIS-Live-Windmittel (FIS veröffentlicht öffentlich nur den gewichteten Mittelwert, keine 5 separaten Einzelsensoren)"
+              className="pill green num"
+              title="In-Flight rekonstruierte Hang-Zonen aus laufendem Wind-Durchschnitt (inverses gleitendes Mittel)"
             >
-              <span className="pulse-dot" /> {isEstimatedSensors ? "FIS-Windmittel · Live" : "Live-Winddaten"}
+              <span className="pulse-dot" /> {flightReconstruction.zones.length} Zonen Live ·{" "}
+              {flightReconstruction.inFlightTickCount} Ticks
+              {flightReconstruction.avgTickIntervalSec !== null
+                ? ` (Δt ${flightReconstruction.avgTickIntervalSec.toFixed(2)}s)`
+                : ""}
             </span>
+          ) : data.isLiveActive ? (
+            <>
+              <span
+                className="pill live"
+                title="Offizielles FIS-Live-Windmittel"
+              >
+                <span className="pulse-dot" /> {isEstimatedSensors ? "FIS-Windmittel · Live" : "Live-Winddaten"}
+              </span>
+              {streamStatus === "connected" && (
+                <span
+                  className="pill blue num"
+                  title="Echtzeit-WebSocket aktiv – rekonstruiert Hang-Zonen automatisch, sobald >= 3 In-Flight-Windticks pro Sprung eintreffen"
+                >
+                  WS Live{streamPackets > 0 ? ` · ${streamPackets}` : ""}
+                </span>
+              )}
+            </>
           ) : isEstimatedSensors ? (
             <span
               className="pill muted"
@@ -810,37 +852,55 @@ export function HillWindVisualizer({ data, hill }: Props) {
             </g>
           )}
 
-          {/* 10. Animiertes Live-Windfeld entlang des Hangs + 1 zentrales FIS-Wind-HUD */}
-          <g className={windDir === "headwind" ? "wind-flow-up" : windDir === "tailwind" ? "wind-flow-down" : undefined}>
-            {[0.14, 0.34, 0.54, 0.74, 0.90].map((frac, idx) => {
-              const sl = slopeAtFrac(frac);
-              const opacity = Math.min(0.95, Math.max(0.28, Math.abs(windMs) / 1.4));
-              const isUp = windDir === "headwind";
-              const isDown = windDir === "tailwind";
+          {/* 10. Animiertes Live-Windfeld entlang des Hangs (zonengenau bei In-Flight-Rekonstruktion) */}
+          <g>
+            {(hasLiveZones && flightReconstruction
+              ? flightReconstruction.zones.map((z) => ({
+                  frac: z.positionPct,
+                  speedMs: z.speedMs ?? 0,
+                  dir: z.direction === "none" ? "calm" : z.direction,
+                  active: z.status !== "unreached",
+                }))
+              : [0.14, 0.34, 0.54, 0.74, 0.90].map((frac) => ({
+                  frac,
+                  speedMs: windMs,
+                  dir: windDir,
+                  active: true,
+                }))
+            ).map((item, idx) => {
+              const sl = slopeAtFrac(item.frac);
+              const opacity = item.active ? Math.min(0.95, Math.max(0.28, Math.abs(item.speedMs) / 1.4)) : 0.14;
+              const col = sensorColor(item.dir);
+              const isUp = item.dir === "headwind";
+              const isDown = item.dir === "tailwind";
               const chevronPath = isUp
                 ? "M -8 4 L 0 -5 L 8 4 M -8 11 L 0 2 L 8 11"
                 : isDown
                   ? "M -8 -4 L 0 5 L 8 -4 M -8 -11 L 0 -2 L 8 -11"
                   : "M -7 0 L 7 0";
               return (
-                <g key={idx} opacity={opacity}>
+                <g
+                  key={idx}
+                  opacity={opacity}
+                  className={isUp ? "wind-flow-up" : isDown ? "wind-flow-down" : undefined}
+                >
                   {/* Strömungspfeil links am Hang */}
-                  <g transform={`translate(${sl.leftX - 26}, ${sl.y})`}>
+                  <g transform={`translate(${sl.leftX - 24}, ${sl.y})`}>
                     <path
                       d={chevronPath}
                       fill="none"
-                      stroke={windColor}
+                      stroke={col}
                       strokeWidth="2.4"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
                   </g>
                   {/* Strömungspfeil rechts am Hang */}
-                  <g transform={`translate(${sl.rightX + 26}, ${sl.y})`}>
+                  <g transform={`translate(${sl.rightX + 24}, ${sl.y})`}>
                     <path
                       d={chevronPath}
                       fill="none"
-                      stroke={windColor}
+                      stroke={col}
                       strokeWidth="2.4"
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -850,6 +910,147 @@ export function HillWindVisualizer({ data, hill }: Props) {
               );
             })}
           </g>
+
+          {/* 10b. LINKE HANG-ZONEN-ANZEIGE: Entweder Live-Flugrekonstruktion (5/6 Zonen) ODER Durchgangs-Hangprofil (3 Zonen Modell) */}
+          {hasLiveZones && flightReconstruction ? (
+            <g>
+              <rect
+                x="10"
+                y="156"
+                width="132"
+                height="20"
+                rx="5"
+                fill="rgba(5, 46, 22, 0.9)"
+                stroke="#22c55e"
+                strokeWidth="1"
+              />
+              <text x="76" y="169.5" textAnchor="middle" fill="#86efac" fontSize="8.2" fontWeight="800" letterSpacing="0.4">
+                FLUG-ZONEN (REKONSTR.)
+              </text>
+              {flightReconstruction.zones.map((z) => {
+                const sl = slopeAtFrac(z.positionPct);
+                const yMid = Math.max(198, Math.min(410, sl.y));
+                const isUnreached = z.status === "unreached";
+                const isActive = z.status === "active" || z.status === "preliminary";
+                const col =
+                  z.direction === "none" ? "#64748b" : sensorColor(z.direction);
+                return (
+                  <g key={z.id} opacity={isUnreached ? 0.42 : 1}>
+                    <line
+                      x1="142"
+                      y1={yMid}
+                      x2={Math.max(146, sl.leftX - 34)}
+                      y2={sl.y}
+                      stroke={col}
+                      strokeOpacity={isUnreached ? 0.2 : 0.48}
+                      strokeWidth="1.2"
+                      strokeDasharray="3 3"
+                    />
+                    <rect
+                      x="10"
+                      y={yMid - 15}
+                      width="132"
+                      height="30"
+                      rx="6"
+                      fill="rgba(9, 12, 18, 0.92)"
+                      stroke={col}
+                      strokeWidth={isActive ? 2 : 1.1}
+                      strokeDasharray={z.status === "preliminary" ? "4 2" : undefined}
+                    />
+                    <text x="18" y={yMid - 3} fill="#94a3b8" fontSize="7.6" fontWeight="700">
+                      {z.code} · {z.shortLabel.toUpperCase()}
+                    </text>
+                    <text
+                      x="134"
+                      y={yMid + 8}
+                      textAnchor="end"
+                      fill={isUnreached ? "#64748b" : col}
+                      fontSize="11.5"
+                      fontWeight="800"
+                      fontFamily="monospace"
+                    >
+                      {z.speedMs !== null
+                        ? `${z.status === "preliminary" ? "~" : ""}${z.speedMs > 0 ? "+" : ""}${z.speedMs.toFixed(2)}`
+                        : "—"}
+                    </text>
+                    <text x="18" y={yMid + 9} fill="#64748b" fontSize="6.8" fontFamily="monospace">
+                      {z.status === "locked"
+                        ? "FIX"
+                        : z.status === "active"
+                          ? "LIVE"
+                          : z.status === "preliminary"
+                            ? "GLÄTTET"
+                            : "NICHT ERR."}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          ) : roundSlopeProfile ? (
+            <g>
+              <rect
+                x="10"
+                y="174"
+                width="132"
+                height="19"
+                rx="5"
+                fill="rgba(15, 23, 42, 0.9)"
+                stroke="#38bdf8"
+                strokeOpacity="0.55"
+                strokeWidth="1"
+              />
+              <text x="76" y="186.5" textAnchor="middle" fill="#bae6fd" fontSize="7.8" fontWeight="800" letterSpacing="0.4">
+                HANGPROFIL (MODELL · {roundSlopeProfile.sampleCount})
+              </text>
+              {roundSlopeProfile.zones.map((z) => {
+                const sl = slopeAtFrac(z.positionPct);
+                const yMid = Math.max(216, Math.min(396, sl.y));
+                const col = sensorColor(z.direction);
+                return (
+                  <g key={z.id}>
+                    <line
+                      x1="142"
+                      y1={yMid}
+                      x2={Math.max(146, sl.leftX - 34)}
+                      y2={sl.y}
+                      stroke={col}
+                      strokeOpacity="0.4"
+                      strokeWidth="1.2"
+                      strokeDasharray="3 3"
+                    />
+                    <rect
+                      x="10"
+                      y={yMid - 15}
+                      width="132"
+                      height="30"
+                      rx="6"
+                      fill="rgba(9, 12, 18, 0.88)"
+                      stroke={col}
+                      strokeOpacity="0.72"
+                      strokeWidth="1.2"
+                    />
+                    <text x="18" y={yMid - 3} fill="#94a3b8" fontSize="7.6" fontWeight="700">
+                      {z.shortLabel.toUpperCase()}
+                    </text>
+                    <text
+                      x="134"
+                      y={yMid + 7}
+                      textAnchor="end"
+                      fill={col}
+                      fontSize="11.5"
+                      fontWeight="800"
+                      fontFamily="monospace"
+                    >
+                      {z.speedMs > 0 ? "+" : ""}{z.speedMs.toFixed(2)} m/s
+                    </text>
+                    <text x="18" y={yMid + 9} fill="#64748b" fontSize="6.8">
+                      {z.direction === "headwind" ? "▲ Aufwind" : z.direction === "tailwind" ? "▼ Rücken" : "• Ruhig"}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          ) : null}
 
           {/* Zentrales FIS-Live-Wind-HUD oben rechts im Himmel */}
           <g transform="translate(534, 16)">
@@ -1059,6 +1260,87 @@ export function HillWindVisualizer({ data, hill }: Props) {
           </div>
         </div>
       </div>
+
+      {/* Kompaktes Hang-Windprofil unter dem Windkorridor (Live-Flugzonen ODER Durchgangs-Modell) */}
+      {hasLiveZones && flightReconstruction ? (
+        <div className="kpi-box" style={{ marginTop: "0.6rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.45rem", flexWrap: "wrap", marginBottom: "0.45rem" }}>
+            <span className="kpi-label">
+              Rekonstruierte Flug-Windzonen ({flightReconstruction.phase === "flying" ? "Live im Flug" : "Eingefroren"})
+            </span>
+            <span className="pill green num">
+              {flightReconstruction.inFlightTickCount} Ticks · {flightReconstruction.elapsedFlightSec.toFixed(1)}s Flug
+            </span>
+          </div>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: `repeat(${flightReconstruction.zones.length}, minmax(0, 1fr))`,
+              gap: "0.35rem",
+            }}
+          >
+            {flightReconstruction.zones.map((z) => {
+              const col = z.direction === "none" ? "var(--muted)" : sensorColor(z.direction);
+              return (
+                <div
+                  key={z.id}
+                  style={{
+                    textAlign: "center",
+                    padding: "0.35rem 0.25rem",
+                    borderRadius: "7px",
+                    background: z.status === "active" ? "rgba(0, 212, 255, 0.1)" : "rgba(255,255,255,0.025)",
+                    border: `1px ${z.status === "preliminary" ? "dashed" : "solid"} ${z.status === "unreached" ? "var(--border-subtle)" : col}`,
+                    opacity: z.status === "unreached" ? 0.45 : 1,
+                  }}
+                >
+                  <div className="num muted-text" style={{ fontSize: "0.62rem", fontWeight: 700 }}>
+                    {z.code} · {z.shortLabel}
+                  </div>
+                  <div className="display-num" style={{ fontSize: "1.05rem", fontWeight: 800, color: col }}>
+                    {z.speedMs !== null ? `${z.speedMs > 0 ? "+" : ""}${z.speedMs.toFixed(2)}` : "—"}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : roundSlopeProfile ? (
+        <div className="kpi-box" style={{ marginTop: "0.6rem" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.45rem", flexWrap: "wrap", marginBottom: "0.4rem" }}>
+            <span className="kpi-label">
+              Hang-Windprofil (Modell aus {roundSlopeProfile.sampleCount} Sprüngen)
+            </span>
+            <span className="muted-text" style={{ fontSize: "0.7rem" }}>
+              {roundSlopeProfile.shearSummary}
+            </span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "0.4rem" }}>
+            {roundSlopeProfile.zones.map((z) => {
+              const col = sensorColor(z.direction);
+              return (
+                <div
+                  key={z.id}
+                  style={{
+                    textAlign: "center",
+                    padding: "0.36rem 0.3rem",
+                    borderRadius: "7px",
+                    background: "rgba(255,255,255,0.025)",
+                    border: `1px solid ${col}`,
+                    borderColor: `${col}55`,
+                  }}
+                >
+                  <div className="muted-text" style={{ fontSize: "0.64rem", fontWeight: 700 }}>
+                    {z.label}
+                  </div>
+                  <div className="display-num" style={{ fontSize: "1.08rem", fontWeight: 800, color: col }}>
+                    {z.speedMs > 0 ? "+" : ""}{z.speedMs.toFixed(2)} m/s
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* 5 Echte Sprungrichter-Noten (inkl. Streichnoten) */}
       {judgeScores.length > 0 && (
