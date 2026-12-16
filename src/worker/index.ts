@@ -10,7 +10,7 @@ import {
 } from "./auth";
 import {
   fetchFisAthleteCareer,
-  fetchFullOverallWorldCup,
+  fetchSeasonCupStandings,
   fetchSkiJumpingEvents,
   fetchSkiJumpingLive,
 } from "./sports/ski-jumping";
@@ -194,13 +194,13 @@ export default {
       }
 
       if (pathname === "/api/v1/ski-jumping/standings") {
-        const gender = searchParams.get("gender") === "l" ? "l" : "m";
-        const seasonRaw = Number(searchParams.get("season"));
-        const entries = await fetchFullOverallWorldCup(
-          gender,
-          Number.isFinite(seasonRaw) && seasonRaw >= 2000 && seasonRaw <= 2035 ? seasonRaw : undefined,
+        const seasonParam = searchParams.get("season");
+        const seasonRaw = seasonParam ? Number(seasonParam) : undefined;
+        const payload = await fetchSeasonCupStandings(
+          seasonRaw,
+          env.SKI_CALENDAR_STATUS_URL || DEFAULT_CALENDAR_STATUS_URL,
         );
-        return jsonResponse({ gender, entries }, 200, 600);
+        return jsonResponse(payload, 200, 600);
       }
 
       const sjAthleteMatch = pathname.match(/^\/api\/v1\/ski-jumping\/athlete\/(\d{1,10})$/);

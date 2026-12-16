@@ -6,6 +6,8 @@ import type {
   JudgeScoreItem,
   NextJumperItem,
   OverallWcEntry,
+  SkiCupCode,
+  SkiCupStandingsSeasonPayload,
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
   SkiJumpingPresetEvent,
@@ -1330,6 +1332,96 @@ export async function fetchFullOverallWorldCup(
   } catch {
     return [];
   }
+}
+
+const seasonCupsMemCache = new Map<string, { data: SkiCupStandingsSeasonPayload; expiresAt: number }>();
+
+export async function fetchSeasonCupStandings(
+  seasonCodeRaw: number | undefined,
+  calendarStatusUrl: string,
+): Promise<SkiCupStandingsSeasonPayload> {
+  const currentSeason = getCurrentFisSeasonCode();
+  const seasonCode =
+    seasonCodeRaw && Number.isFinite(seasonCodeRaw) && seasonCodeRaw >= 2000 && seasonCodeRaw <= 2035
+      ? Math.round(seasonCodeRaw)
+      : currentSeason;
+
+  const cacheKey = `season-cups-${seasonCode}`;
+  const now = Date.now();
+  const mem = seasonCupsMemCache.get(cacheKey);
+  if (mem && mem.expiresAt > now) return mem.data;
+
+  const baseDir = calendarStatusUrl.replace(/\/[^/]*$/, "");
+  const ghPagesMatch = baseDir.match(/^https:\/\/([^.]+)\.github\.io\/([^/]+)/i);
+  const rawBase = ghPagesMatch
+    ? `https://raw.githubusercontent.com/${ghPagesMatch[1]}/${ghPagesMatch[2]}/main/docs`
+    : null;
+
+  const fetchJsonWithFallback = async <T,>(relPath: string): Promise<T | null> => {
+    const urls = [`${baseDir}/${relPath}`];
+    if (rawBase) urls.push(`${rawBase}/${relPath}`);
+    for (const u of urls) {
+      try {
+        const resp = await fetch(u, {
+          headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+          cf: { cacheTtlByStatus: { "200-299": 900, "400-599": 0 } },
+        } as RequestInit);
+        if (resp.ok) {
+          return (await resp.json()) as T;
+        }
+      } catch {
+        // try next
+      }
+    }
+    return null;
+  };
+
+  const [indexJson, seasonJson] = await Promise.all([
+    fetchJsonWithFallback<{ seasons?: number[] }>("standings/index.json"),
+    fetchJsonWithFallback<{
+      seasonCode: number;
+      seasonLabel: string;
+      cups: {
+        m: Partial<Record<SkiCupCode, OverallWcEntry[]>>;
+        l: Partial<Record<SkiCupCode, OverallWcEntry[]>>;
+      };
+      fetchedAt: string;
+    }>(`standings/${seasonCode}.json`),
+  ]);
+
+  const availableSeasons =
+    indexJson?.seasons && indexJson.seasons.length > 0
+      ? indexJson.seasons
+      : Array.from({ length: 10 }, (_, i) => currentSeason - i);
+
+  if (seasonJson && seasonJson.cups) {
+    const payload: SkiCupStandingsSeasonPayload = {
+      seasonCode: seasonJson.seasonCode ?? seasonCode,
+      seasonLabel: seasonJson.seasonLabel ?? `${seasonCode - 1}/${String(seasonCode).slice(-2)}`,
+      availableSeasons,
+      cups: seasonJson.cups,
+      fetchedAt: seasonJson.fetchedAt ?? new Date().toISOString(),
+    };
+    const ttl = seasonCode < currentSeason ? 3600_000 : 600_000;
+    seasonCupsMemCache.set(cacheKey, { data: payload, expiresAt: now + ttl });
+    return payload;
+  }
+
+  // Fallback: aktueller Gesamtweltcup über FIS direkt (falls Saison nicht im CDN)
+  const [menWc, womenWc] = await Promise.all([
+    fetchFullOverallWorldCup("m", seasonCode),
+    fetchFullOverallWorldCup("l", seasonCode),
+  ]);
+  return {
+    seasonCode,
+    seasonLabel: `${seasonCode - 1}/${String(seasonCode).slice(-2)}`,
+    availableSeasons,
+    cups: {
+      m: menWc.length > 0 ? { WC: menWc } : {},
+      l: womenWc.length > 0 ? { WC: womenWc } : {},
+    },
+    fetchedAt: new Date().toISOString(),
+  };
 }
 
 async function resolveFullOverallWc(fallback: {

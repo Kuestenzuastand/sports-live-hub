@@ -4,6 +4,8 @@ import {
   matchHillProfile,
 } from "../../../shared/hills";
 import type {
+  SkiCupCode,
+  SkiCupStandingsSeasonPayload,
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
 } from "../../../shared/ski-jumping";
@@ -18,7 +20,11 @@ import {
   IconX,
 } from "../../components/Icons";
 import type { LiveDataMode } from "../../components/LiveStatusBar";
-import { getSkiJumpingEvents, getSkiJumpingLive } from "../../lib/api";
+import {
+  getSkiJumpingEvents,
+  getSkiJumpingLive,
+  getSkiJumpingStandings,
+} from "../../lib/api";
 import {
   playAlertTone,
   useTvDelayBuffer,
@@ -91,6 +97,25 @@ function formatStartLabelDe(iso: string | null, dateStr: string, nowMs: number):
   return `${dayPrefix}, ${timeStr} Uhr`;
 }
 
+const GWC_CUP_FILTERS: Array<{ id: SkiCupCode; label: string; shortLabel: string }> = [
+  { id: "WC", label: "Gesamtweltcup", shortLabel: "Weltcup" },
+  { id: "4H", label: "Vierschanzentournee", shortLabel: "Tournee" },
+  { id: "SF", label: "Skiflug-Weltcup", shortLabel: "Skifliegen" },
+  { id: "RAW", label: "RAW AIR", shortLabel: "RAW AIR" },
+  { id: "NC", label: "Nationencup", shortLabel: "Nationen" },
+  { id: "GP", label: "Grand Prix", shortLabel: "Grand Prix" },
+  { id: "COC", label: "Continental Cup", shortLabel: "COC" },
+];
+
+function getDefaultSeasonCode(): number {
+  const d = new Date();
+  return d.getMonth() + 1 >= 7 ? d.getFullYear() + 1 : d.getFullYear();
+}
+
+function formatSeasonLabel(seasonCode: number): string {
+  return `${seasonCode - 1}/${String(seasonCode).slice(-2)}`;
+}
+
 export function SkiJumpingView({
   activeTab,
   onChangeTab,
@@ -114,6 +139,11 @@ export function SkiJumpingView({
   const [compareBibA, setCompareBibA] = useState<number | null>(null);
   const [compareBibB, setCompareBibB] = useState<number | null>(null);
   const [gwcGender, setGwcGender] = useState<"m" | "l">("m");
+  const defaultSeasonCode = useMemo(() => getDefaultSeasonCode(), []);
+  const [gwcSeason, setGwcSeason] = useState<number>(() => getDefaultSeasonCode());
+  const [gwcCup, setGwcCup] = useState<SkiCupCode>("WC");
+  const [gwcSeasonData, setGwcSeasonData] = useState<SkiCupStandingsSeasonPayload | null>(null);
+  const [gwcLoading, setGwcLoading] = useState<boolean>(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [activeAlert, setActiveAlert] = useState<AlertNotice | null>(null);
 
@@ -394,20 +424,73 @@ export function SkiJumpingView({
     return map;
   }, [eventsMeta]);
 
+  // Saison- & Cup-Standings (WC, 4H, SF, RAW, NC, GP, COC) für den Weltcup-Tab laden
+  useEffect(() => {
+    if (activeTab !== "gwc") return;
+    let cancelled = false;
+    setGwcLoading(true);
+    getSkiJumpingStandings(gwcSeason)
+      .catch(async () => {
+        // Direkter GitHub-Pages-CDN-Fallback falls Worker kurz klemmt
+        const [idxR, sR] = await Promise.all([
+          fetch("https://kuestenzuastand.github.io/fis-skispringen-kalender/standings/index.json"),
+          fetch(`https://kuestenzuastand.github.io/fis-skispringen-kalender/standings/${gwcSeason}.json`),
+        ]);
+        if (!sR.ok) throw new Error("Standings nicht verfügbar");
+        const sJson = (await sR.json()) as SkiCupStandingsSeasonPayload;
+        const idxJson = idxR.ok ? ((await idxR.json()) as { seasons?: number[] }) : null;
+        return {
+          ...sJson,
+          availableSeasons: idxJson?.seasons ?? Array.from({ length: 10 }, (_, i) => defaultSeasonCode - i),
+        };
+      })
+      .then((res) => {
+        if (!cancelled) setGwcSeasonData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGwcSeasonData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setGwcLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, gwcSeason, defaultSeasonCode]);
+
+  const gwcAvailableSeasons = useMemo(() => {
+    if (gwcSeasonData?.availableSeasons && gwcSeasonData.availableSeasons.length > 0) {
+      return gwcSeasonData.availableSeasons;
+    }
+    return Array.from({ length: 10 }, (_, i) => defaultSeasonCode - i);
+  }, [gwcSeasonData?.availableSeasons, defaultSeasonCode]);
+
+  const gwcGenderCups = useMemo(
+    () => (gwcSeasonData?.cups?.[gwcGender] ?? {}),
+    [gwcSeasonData, gwcGender],
+  );
+
   const gwcProjection = useMemo(() => {
+    const isCurrentSeasonWc = gwcSeason === defaultSeasonCode && gwcCup === "WC";
+    const fromSeasonCup = gwcGenderCups[gwcCup];
     const baseList =
-      gwcGender === "l" ? eventsMeta?.overallWc.women ?? [] : eventsMeta?.overallWc.men ?? [];
+      fromSeasonCup ??
+      (isCurrentSeasonWc
+        ? gwcGender === "l"
+          ? eventsMeta?.overallWc.women ?? []
+          : eventsMeta?.overallWc.men ?? []
+        : []);
     const raceRows = data?.standings ?? [];
     const eventMatchesGender =
       (gwcGender === "l" && (selectedPreset?.gender === "l" || data?.eventTitle.toLowerCase().includes("women"))) ||
       (gwcGender === "m" && selectedPreset?.gender !== "l" && !data?.eventTitle.toLowerCase().includes("women"));
 
-    const addLivePoints = Boolean(data?.isLiveActive && eventMatchesGender);
+    const addLivePoints = Boolean(isCurrentSeasonWc && data?.isLiveActive && eventMatchesGender);
     return {
       addLivePoints,
-      rows: computeLiveWcProjection(baseList, eventMatchesGender ? raceRows : [], addLivePoints),
+      rows: computeLiveWcProjection(baseList, isCurrentSeasonWc && eventMatchesGender ? raceRows : [], addLivePoints),
     };
-  }, [gwcGender, eventsMeta, data, selectedPreset]);
+  }, [gwcSeason, defaultSeasonCode, gwcCup, gwcGenderCups, gwcGender, eventsMeta, data, selectedPreset]);
 
   const filteredGwcRows = useMemo(() => {
     const q = gwcSearch.trim().toLowerCase();
@@ -650,7 +733,7 @@ export function SkiJumpingView({
       {error && <div className="err-banner">FIS Live Hinweis: {error}</div>}
 
       {/* =========================================================
-          TAB 4: GESAMTWELTCUP (Vollständige FIS-Liste + Klick für Karriere)
+          TAB 4: WELTCUP & WERTUNGEN (Saison- & Cup-Filter + Klick für Karriere)
          ========================================================= */}
       {activeTab === "gwc" ? (
         <div className="panel">
@@ -658,16 +741,36 @@ export function SkiJumpingView({
             <div>
               <h3 className="panel-title">
                 <IconTrophy size={16} />
-                {gwcProjection.addLivePoints ? "Virtuelles Gelbes Trikot" : "Gesamtweltcup"}
+                {gwcProjection.addLivePoints
+                  ? "Virtuelles Gelbes Trikot"
+                  : GWC_CUP_FILTERS.find((c) => c.id === gwcCup)?.label ?? "Gesamtweltcup"}
+                <span className="pill blue num">{formatSeasonLabel(gwcSeason)}</span>
                 <span className="pill muted num">{gwcProjection.rows.length}</span>
               </h3>
               <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
                 {gwcProjection.addLivePoints
                   ? "Live-Hochrechnung aus laufendem Bewerb · Springer anklicken für Karriere-Historie"
-                  : "Vollständige FIS-Weltcup-Liste · Springer anklicken für Ergebnisse aller Saisons"}
+                  : gwcCup === "NC"
+                    ? "Offizielle FIS-Nationencup-Wertung"
+                    : "Offizielle FIS-Wertung · Springer anklicken für Ergebnisse aller Saisons"}
               </div>
             </div>
-            <div style={{ display: "flex", gap: "0.3rem" }}>
+            <div style={{ display: "flex", gap: "0.35rem", alignItems: "center", flexWrap: "wrap" }}>
+              <select
+                value={gwcSeason}
+                onChange={(e) => {
+                  setGwcSeason(Number(e.target.value));
+                  setGwcNationFilter("ALL");
+                }}
+                aria-label="Saison wählen"
+                style={{ padding: "0.3rem 0.55rem", fontSize: "0.78rem" }}
+              >
+                {gwcAvailableSeasons.map((s) => (
+                  <option key={s} value={s}>
+                    Saison {formatSeasonLabel(s)}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 className={`btn ${gwcGender === "m" ? "primary" : ""}`}
@@ -691,124 +794,190 @@ export function SkiJumpingView({
             </div>
           </div>
 
+          {/* Wettbewerbs-/Cup-Filter (Gesamtweltcup, Vierschanzentournee, Skifliegen, RAW AIR, Nationencup, GP, COC) */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.32rem", marginBottom: "0.65rem" }}>
+            {GWC_CUP_FILTERS.map((cup) => {
+              const list = gwcGenderCups[cup.id];
+              const count =
+                list?.length ??
+                (cup.id === "WC" && gwcSeason === defaultSeasonCode
+                  ? (gwcGender === "l" ? eventsMeta?.overallWc.women.length : eventsMeta?.overallWc.men.length) ?? 0
+                  : 0);
+              const isSelected = gwcCup === cup.id;
+              return (
+                <button
+                  key={cup.id}
+                  type="button"
+                  className={`btn ${isSelected ? "primary" : ""}`}
+                  style={{
+                    padding: "0.26rem 0.55rem",
+                    fontSize: "0.73rem",
+                    opacity: count === 0 && !isSelected && !gwcLoading ? 0.52 : 1,
+                  }}
+                  onClick={() => {
+                    setGwcCup(cup.id);
+                    setGwcNationFilter("ALL");
+                  }}
+                >
+                  <span>{cup.label}</span>
+                  {count > 0 && (
+                    <span className="num" style={{ opacity: 0.72, fontSize: "0.66rem" }}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
           {/* Suche & Nationen-Filter für die komplette Liste */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", alignItems: "center", marginBottom: "0.65rem" }}>
             <input
               type="text"
-              placeholder="Springer oder Nation suchen…"
+              placeholder={gwcCup === "NC" ? "Nation suchen…" : "Springer oder Nation suchen…"}
               value={gwcSearch}
               onChange={(e) => setGwcSearch(e.target.value)}
               style={{ flex: "1 1 180px", minWidth: 0 }}
             />
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.28rem" }}>
-              <button
-                type="button"
-                className={`btn ${gwcNationFilter === "ALL" ? "active-live" : ""}`}
-                style={{ padding: "0.22rem 0.48rem", fontSize: "0.71rem" }}
-                onClick={() => setGwcNationFilter("ALL")}
-              >
-                Alle
-              </button>
-              {gwcTopNations.map((nat) => (
+            {gwcCup !== "NC" && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.28rem" }}>
                 <button
-                  key={nat}
                   type="button"
-                  className={`btn ${gwcNationFilter === nat ? "active-live" : ""}`}
+                  className={`btn ${gwcNationFilter === "ALL" ? "active-live" : ""}`}
                   style={{ padding: "0.22rem 0.48rem", fontSize: "0.71rem" }}
-                  onClick={() => setGwcNationFilter(gwcNationFilter === nat ? "ALL" : nat)}
+                  onClick={() => setGwcNationFilter("ALL")}
                 >
-                  {nat}
+                  Alle
                 </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="lb-list">
-            {filteredGwcRows.map((row) => {
-              const mk = getMarker(row.name);
-              const accent = mk?.color ?? (mk?.isFavorite || row.projectedRank === 1 ? "#f5b82e" : "var(--border-bright)");
-              const compId = row.competitorId ?? competitorIdByName.get(normalizeAthleteKey(row.name)) ?? null;
-              return (
-                <div key={`${row.name}-${row.competitorId ?? row.projectedRank}`} className="lb-item">
-                  <div
-                    className="lb-row"
-                    role={compId ? "button" : undefined}
-                    tabIndex={compId ? 0 : undefined}
-                    style={{ cursor: compId ? "pointer" : "default" }}
-                    onClick={() => {
-                      if (compId) {
-                        setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      if (compId && (e.key === "Enter" || e.key === " ")) {
-                        e.preventDefault();
-                        setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
-                      }
-                    }}
-                    title={compId ? `${row.name} – FIS Karriere & alle Saison-Ergebnisse öffnen` : undefined}
+                {gwcTopNations.map((nat) => (
+                  <button
+                    key={nat}
+                    type="button"
+                    className={`btn ${gwcNationFilter === nat ? "active-live" : ""}`}
+                    style={{ padding: "0.22rem 0.48rem", fontSize: "0.71rem" }}
+                    onClick={() => setGwcNationFilter(gwcNationFilter === nat ? "ALL" : nat)}
                   >
-                    <div className="lb-left">
-                      <span className={`lb-rank ${row.projectedRank <= 3 ? "top3" : ""}`}>
-                        {row.projectedRank}
-                      </span>
-                      <span className="lb-color-bar" style={{ background: accent }} />
-                      <div className="lb-identity">
-                        <div className="lb-name-line">
-                          {mk?.isFavorite && <span style={{ color: "#f5b82e" }}>★</span>}
-                          <span>{row.name}</span>
-                          {row.projectedRank === 1 && <span className="pill yellow">Gelb</span>}
-                          {mk?.label && (
-                            <span style={{ fontSize: "0.62rem", fontWeight: 700, padding: "1px 5px", borderRadius: 4, background: accent, color: "#06080d" }}>
-                              {mk.label}
-                            </span>
-                          )}
-                        </div>
-                        <div className="lb-sub-line num">
-                          <span>{row.nation}</span>
-                          <span>· Basis {row.basePoints}</span>
-                          {row.liveRacePoints > 0 && (
-                            <span style={{ color: "var(--green)" }}>· +{row.liveRacePoints} Event</span>
-                          )}
-                          {compId && <span style={{ color: "var(--sport-accent)" }}>· Karriere ›</span>}
-                        </div>
-                      </div>
-                    </div>
-                    <div
-                      className="lb-right"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div
-                        style={{ cursor: compId ? "pointer" : "default" }}
-                        onClick={() => {
-                          if (compId) {
-                            setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
-                          }
-                        }}
-                      >
-                        <div className="lb-primary-val num">{row.projectedPoints}</div>
-                        <div className="lb-secondary-val num">
-                          {row.gapToYellow === 0 ? "Führt" : `-${row.gapToYellow}`}
-                        </div>
-                      </div>
-                      <MarkerControls
-                        name={row.name}
-                        marker={mk}
-                        onToggleFavorite={toggleFavorite}
-                        onSetCustomColor={setCustomColor}
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            {filteredGwcRows.length === 0 && (
-              <div className="muted-text center" style={{ padding: "1.4rem 1rem", fontSize: "0.82rem" }}>
-                Keine Springer für diesen Filter gefunden.
+                    {nat}
+                  </button>
+                ))}
               </div>
             )}
           </div>
+
+          {gwcLoading && gwcProjection.rows.length === 0 ? (
+            <div className="muted-text center" style={{ padding: "1.5rem 1rem", fontSize: "0.84rem" }}>
+              Lade FIS-Wertung für Saison {formatSeasonLabel(gwcSeason)}…
+            </div>
+          ) : (
+            <div className="lb-list">
+              {filteredGwcRows.map((row) => {
+                const isNationsCup = gwcCup === "NC";
+                const mk = isNationsCup ? undefined : getMarker(row.name);
+                const accent = mk?.color ?? (mk?.isFavorite || row.projectedRank === 1 ? "#f5b82e" : "var(--border-bright)");
+                const compId = isNationsCup
+                  ? null
+                  : row.competitorId ?? competitorIdByName.get(normalizeAthleteKey(row.name)) ?? null;
+                return (
+                  <div key={`${gwcSeason}-${gwcCup}-${row.name}-${row.competitorId ?? row.projectedRank}`} className="lb-item">
+                    <div
+                      className="lb-row"
+                      role={compId ? "button" : undefined}
+                      tabIndex={compId ? 0 : undefined}
+                      style={{ cursor: compId ? "pointer" : "default" }}
+                      onClick={() => {
+                        if (compId) {
+                          setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (compId && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
+                        }
+                      }}
+                      title={compId ? `${row.name} – FIS Karriere & alle Saison-Ergebnisse öffnen` : undefined}
+                    >
+                      <div className="lb-left">
+                        <span className={`lb-rank ${row.projectedRank <= 3 ? "top3" : ""}`}>
+                          {row.projectedRank}
+                        </span>
+                        <span className="lb-color-bar" style={{ background: accent }} />
+                        <div className="lb-identity">
+                          <div className="lb-name-line">
+                            {mk?.isFavorite && <span style={{ color: "#f5b82e" }}>★</span>}
+                            <span>{row.name}</span>
+                            {row.projectedRank === 1 && (
+                              <span className="pill yellow">
+                                {gwcCup === "WC" ? "Gelb" : gwcCup === "4H" ? "Adler" : "Führt"}
+                              </span>
+                            )}
+                            {mk?.label && (
+                              <span style={{ fontSize: "0.62rem", fontWeight: 700, padding: "1px 5px", borderRadius: 4, background: accent, color: "#06080d" }}>
+                                {mk.label}
+                              </span>
+                            )}
+                          </div>
+                          <div className="lb-sub-line num">
+                            <span>{row.nation}</span>
+                            {gwcProjection.addLivePoints && <span>· Basis {row.basePoints}</span>}
+                            {row.liveRacePoints > 0 && (
+                              <span style={{ color: "var(--green)" }}>· +{row.liveRacePoints} Event</span>
+                            )}
+                            {compId && <span style={{ color: "var(--sport-accent)" }}>· Karriere ›</span>}
+                          </div>
+                        </div>
+                      </div>
+                      <div
+                        className="lb-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div
+                          style={{ cursor: compId ? "pointer" : "default" }}
+                          onClick={() => {
+                            if (compId) {
+                              setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
+                            }
+                          }}
+                        >
+                          <div className="lb-primary-val num">{row.projectedPoints}</div>
+                          <div className="lb-secondary-val num">
+                            {row.gapToYellow === 0 ? "Führt" : `-${row.gapToYellow}`}
+                          </div>
+                        </div>
+                        {!isNationsCup && (
+                          <MarkerControls
+                            name={row.name}
+                            marker={mk}
+                            onToggleFavorite={toggleFavorite}
+                            onSetCustomColor={setCustomColor}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {filteredGwcRows.length === 0 && (
+                <div className="muted-text center" style={{ padding: "1.5rem 1rem", fontSize: "0.82rem", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.6rem" }}>
+                  <span>
+                    {gwcProjection.rows.length === 0
+                      ? `Für ${GWC_CUP_FILTERS.find((c) => c.id === gwcCup)?.label} gibt es in Saison ${formatSeasonLabel(gwcSeason)} (${gwcGender === "m" ? "Herren" : "Damen"}) noch keine Wertung.`
+                      : "Keine Einträge für diesen Suchfilter gefunden."}
+                  </span>
+                  {gwcProjection.rows.length === 0 && gwcSeason === defaultSeasonCode && (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      onClick={() => setGwcSeason(defaultSeasonCode - 1)}
+                    >
+                      Vorjahressaison {formatSeasonLabel(defaultSeasonCode - 1)} öffnen
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : !eventsLoaded ? (
         <div className="panel muted-text">Prüfe laufende FIS-Live-Bewerbe…</div>

@@ -116,6 +116,19 @@ export interface OverallWcEntry {
   competitorId?: string | null;
 }
 
+export type SkiCupCode = "WC" | "4H" | "SF" | "RAW" | "NC" | "GP" | "COC";
+
+export interface SkiCupStandingsSeasonPayload {
+  seasonCode: number;
+  seasonLabel: string;
+  availableSeasons: number[];
+  cups: {
+    m: Partial<Record<SkiCupCode, OverallWcEntry[]>>;
+    l: Partial<Record<SkiCupCode, OverallWcEntry[]>>;
+  };
+  fetchedAt: string;
+}
+
 export type AthleteResultCategoryFilter =
   | "ALL"
   | "WC"
