@@ -1,3 +1,13 @@
+import {
+  buildAuthCookieHeader,
+  buildClearAuthCookieHeader,
+  createSessionToken,
+  extractCookieValue,
+  isLocalDevHost,
+  renderPrivateLoginPage,
+  verifyPasswordConstantTime,
+  verifySessionToken,
+} from "./auth";
 import { fetchSkiJumpingEvents, fetchSkiJumpingLive } from "./sports/ski-jumping";
 import {
   fetchF1SessionOverview,
@@ -8,6 +18,8 @@ import {
 } from "./sports/formula1";
 
 export interface Env {
+  ASSETS?: Fetcher;
+  ACCESS_PASSWORD?: string;
   SKI_CALENDAR_STATUS_URL?: string;
   OPENF1_USERNAME?: string;
   OPENF1_PASSWORD?: string;
@@ -21,10 +33,19 @@ function jsonResponse(data: unknown, status = 200, maxAgeSec = 5): Response {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": `public, max-age=${maxAgeSec}`,
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Cache-Control": maxAgeSec > 0 ? `private, max-age=${maxAgeSec}` : "no-store, private",
+      "X-Robots-Tag": "noindex, nofollow",
     },
+  });
+}
+
+function withNoIndex(resp: Response): Response {
+  const headers = new Headers(resp.headers);
+  headers.set("X-Robots-Tag", "noindex, nofollow");
+  return new Response(resp.body, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers,
   });
 }
 
@@ -32,19 +53,118 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const { pathname, searchParams } = url;
+    const isHttps = url.protocol === "https:";
+    const isLocal = isLocalDevHost(url.hostname);
+
+    // Suchmaschinen generell aussperren (auch vor dem Login sichtbar)
+    if (pathname === "/robots.txt") {
+      return new Response("User-agent: *\nDisallow: /\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "public, max-age=86400",
+        },
+      });
+    }
+
+    // --- PRIVATER PASSWORT-ZUGANG (Freunde & Bekannte) ---
+    const accessPassword = env.ACCESS_PASSWORD?.trim() ?? "";
+
+    if (pathname === "/_auth/logout") {
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: "/",
+          "Set-Cookie": buildClearAuthCookieHeader(isHttps),
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    if (pathname === "/_auth/login" && request.method === "POST") {
+      if (!accessPassword) {
+        return renderPrivateLoginPage({ misconfigured: true });
+      }
+      let submitted = "";
+      const contentType = request.headers.get("Content-Type") ?? "";
+      if (contentType.includes("application/json")) {
+        const body = (await request.json().catch(() => ({}))) as { password?: string };
+        submitted = String(body.password ?? "");
+      } else {
+        const form = await request.formData().catch(() => null);
+        submitted = String(form?.get("password") ?? "");
+      }
+
+      const ok = await verifyPasswordConstantTime(submitted, accessPassword);
+      if (!ok) {
+        if (contentType.includes("application/json")) {
+          return jsonResponse({ error: "Falsches Passwort" }, 401, 0);
+        }
+        return renderPrivateLoginPage({
+          errorMessage: "Falsches Passwort – bitte erneut versuchen.",
+        });
+      }
+
+      const token = await createSessionToken(accessPassword);
+      const cookieHeader = buildAuthCookieHeader(token, isHttps);
+      if (contentType.includes("application/json")) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Set-Cookie": cookieHeader,
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+          },
+        });
+      }
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: "/",
+          "Set-Cookie": cookieHeader,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    // Schutz greift auf Produktion IMMER (Fail-Closed, falls ACCESS_PASSWORD noch nicht gesetzt);
+    // nur auf lokalem dev-Server ohne gesetztes ACCESS_PASSWORD offen.
+    if (accessPassword || !isLocal) {
+      if (!accessPassword) {
+        if (pathname.startsWith("/api/")) {
+          return jsonResponse({ error: "Privater Zugang noch nicht konfiguriert" }, 503, 0);
+        }
+        return renderPrivateLoginPage({ misconfigured: true });
+      }
+
+      const token = extractCookieValue(request.headers.get("Cookie"));
+      const isAuthed = await verifySessionToken(token, accessPassword);
+      if (!isAuthed) {
+        if (pathname.startsWith("/api/")) {
+          return jsonResponse({ error: "Nicht angemeldet" }, 401, 0);
+        }
+        return renderPrivateLoginPage({});
+      }
+    }
 
     if (request.method === "OPTIONS") {
       return new Response(null, {
         status: 204,
         headers: {
-          "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Methods": "GET, OPTIONS",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type",
+          "X-Robots-Tag": "noindex, nofollow",
         },
       });
     }
 
+    // Eingeloggt & kein API-Pfad → statische Frontend-Assets ausliefern
     if (!pathname.startsWith("/api/")) {
+      if (env.ASSETS) {
+        const assetResp = await env.ASSETS.fetch(request);
+        return withNoIndex(assetResp);
+      }
       return new Response("Not Found", { status: 404 });
     }
 

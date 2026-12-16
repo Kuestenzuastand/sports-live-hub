@@ -324,6 +324,22 @@ export function App() {
             {prefs.tvMode ? "AN" : "AUS"}
           </span>
         </button>
+
+        <form method="POST" action="/_auth/logout" style={{ marginTop: "0.25rem" }}>
+          <button
+            type="submit"
+            className="sheet-list-item"
+            style={{ width: "100%" }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: "0.86rem" }}>Privater Zugang · Abmelden</div>
+              <div className="muted-text" style={{ fontSize: "0.73rem", marginTop: "2px" }}>
+                Beendet die 90-Tage-Sitzung auf diesem Gerät
+              </div>
+            </div>
+            <span className="pill muted">Logout</span>
+          </button>
+        </form>
       </AppSheet>
     </div>
   );
