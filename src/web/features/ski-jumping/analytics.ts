@@ -36,6 +36,7 @@ export interface LiveWcProjectionRow {
   rankDelta: number | null; // Positiv = Plätze gewonnen
   name: string;
   nation: string;
+  competitorId: string | null;
   basePoints: number;
   liveRaceRank: number | null;
   liveRacePoints: number;
@@ -44,7 +45,7 @@ export interface LiveWcProjectionRow {
 }
 
 /**
- * Berechnet die Live-Hochrechnung für das Virtuelle Gelbe Trikot.
+ * Berechnet die Live-Hochrechnung für das Virtuelle Gelbe Trikot (alle gelisteten FIS-Springer!).
  * Wenn `addLivePoints` false ist (beendetes Archiv-Event bereits in FIS-Standings enthalten),
  * wird der offizielle Stand inkl. Event-Punkte-Anteil angezeigt.
  */
@@ -58,6 +59,7 @@ export function computeLiveWcProjection(
     {
       name: string;
       nation: string;
+      competitorId: string | null;
       baseRank: number | null;
       basePoints: number;
       liveRaceRank: number | null;
@@ -70,6 +72,7 @@ export function computeLiveWcProjection(
     byKey.set(key, {
       name: s.name,
       nation: s.nation,
+      competitorId: s.competitorId ?? null,
       baseRank: s.rank,
       basePoints: s.points,
       liveRaceRank: null,
@@ -89,6 +92,7 @@ export function computeLiveWcProjection(
       byKey.set(key, {
         name: r.name,
         nation: r.nation,
+        competitorId: null,
         baseRank: null,
         basePoints: 0,
         liveRaceRank: r.rank,
@@ -102,11 +106,11 @@ export function computeLiveWcProjection(
     projectedPoints: addLivePoints ? item.basePoints + item.liveRacePoints : item.basePoints,
   }));
 
-  list.sort((a, b) => b.projectedPoints - a.projectedPoints || (a.baseRank ?? 99) - (b.baseRank ?? 99));
+  list.sort((a, b) => b.projectedPoints - a.projectedPoints || (a.baseRank ?? 999) - (b.baseRank ?? 999));
 
   const leaderPts = list[0]?.projectedPoints ?? 0;
 
-  return list.slice(0, 15).map((item, idx) => {
+  return list.map((item, idx) => {
     const projectedRank = idx + 1;
     const rankDelta = item.baseRank !== null ? item.baseRank - projectedRank : null;
     return {
@@ -115,6 +119,7 @@ export function computeLiveWcProjection(
       rankDelta,
       name: item.name,
       nation: item.nation,
+      competitorId: item.competitorId,
       basePoints: item.basePoints,
       liveRaceRank: item.liveRaceRank,
       liveRacePoints: item.liveRacePoints,

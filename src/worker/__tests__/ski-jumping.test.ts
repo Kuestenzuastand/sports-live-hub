@@ -4,6 +4,8 @@ import {
   buildHillWindSensors,
   extractFisCodexFromHtml,
   extractJudgeScores,
+  parseFisAthleteBiographyHtml,
+  parseFisCupStandingsHtml,
   parseFollowPdaHtml,
   parseLiveXmlVersion,
   parseResultsPdaHtml,
@@ -223,5 +225,90 @@ describe("FIS Ski Jumping live parsers", () => {
     expect(resolveBaseEventStatus("2026-12-13T12:00:00Z", "2026-12-13", true, now)).toBe("upcoming");
     // Gestriges Event wird IMMER "finished", selbst wenn Preset noch "upcoming" hatte!
     expect(resolveBaseEventStatus("2026-12-12T14:40:00Z", "2026-12-12", false, now)).toBe("finished");
+  });
+
+  it("parses full FIS World Cup standings with competitorId and athlete career results with 4HT/OWG/WSC tags", () => {
+    const cupHtml = `
+      <a class="table-row reset-padding" href="https://www.fis-ski.com/DB/general/athlete-biography.html?sectorcode=JP&competitorid=229566&type=cups&cupcode=WC">
+        <div class="container g-row">
+          <div class="g-xs-10 justify-left bold align-xs-top">EMBACHER Stephan</div>
+          <span class="country__name-short">AUT</span>
+          <div class="g-xs-5 justify-right bold">1</div>
+          <div class="pl-xs-1 g-xs-10 justify-right bold">554</div>
+        </div>
+      </a>
+      <a class="table-row reset-padding" href="https://www.fis-ski.com/DB/general/athlete-biography.html?sectorcode=JP&competitorid=155620&type=cups&cupcode=WC">
+        <div class="container g-row">
+          <div class="g-xs-10 justify-left bold align-xs-top">KOBAYASHI Ryoyu</div>
+          <span class="country__name-short">JPN</span>
+          <div class="g-xs-5 justify-right bold">12</div>
+          <div class="pl-xs-1 g-xs-10 justify-right bold">180</div>
+        </div>
+      </a>
+    `;
+    const standings = parseFisCupStandingsHtml(cupHtml);
+    expect(standings).toHaveLength(2);
+    expect(standings[0]).toEqual({
+      rank: 1,
+      name: "Stephan Embacher",
+      nation: "AUT",
+      points: 554,
+      competitorId: "229566",
+    });
+
+    const bioHtml = `
+      <h1 class="athlete-profile__name">Ryoyu <span class="athlete-profile__lastname">KOBAYASHI</span></h1>
+      <div class="athlete-profile__info-group">
+        <div class="athlete-profile__team">TEAM ROY</div>
+        <div class="athlete-profile__country">
+          <div><span class="country__name-short">JPN</span><span class="country__name">Japan</span></div>
+        </div>
+      </div>
+      <li id="FIS Code"><span class="profile-info__value">6288</span></li>
+      <li id="Birthdate"><span class="profile-info__value hidden-xs">08-11-1996</span></li>
+      <li id="Age"><span class="profile-info__value">30</span></li>
+      <div class="table__body" id="results-body">
+        <a class="table-row" href="https://www.fis-ski.com/DB/general/results.html?sectorcode=JP&competitorid=155620&raceid=7100">
+          <div class="g-xs-4 g-sm-4 g-md-4 g-lg-4 justify-left">04-01-2026</div>
+          <div class="g-md g-lg justify-left hidden-sm-down">Innsbruck</div>
+          <span class="country__name-short">AUT</span>
+          <div class="g-xs-24 justify-left hidden-sm-up">WC</div>
+          <div class="g-md-5 g-lg-5 justify-left hidden-sm-down">World Cup</div>
+          <div class="g-md-3 g-lg-3 justify-left hidden-sm-down">Individual</div>
+          <div class="g-xs-24 g-sm g-md g-lg justify-right">1</div>
+        </a>
+        <a class="table-row" href="https://www.fis-ski.com/DB/general/results.html?sectorcode=JP&competitorid=155620&raceid=6900">
+          <div class="g-xs-4 g-sm-4 g-md-4 g-lg-4 justify-left">12-02-2022</div>
+          <div class="g-md g-lg justify-left hidden-sm-down">Beijing</div>
+          <span class="country__name-short">CHN</span>
+          <div class="g-xs-24 justify-left hidden-sm-up">OWG</div>
+          <div class="g-md-5 g-lg-5 justify-left hidden-sm-down">Olympic Winter Games</div>
+          <div class="g-md-3 g-lg-3 justify-left hidden-sm-down">Large Hill</div>
+          <div class="g-xs-24 g-sm g-md g-lg justify-right">2</div>
+        </a>
+      </div>
+    `;
+    const career = parseFisAthleteBiographyHtml("155620", bioHtml);
+    expect(career.name).toBe("Ryoyu Kobayashi");
+    expect(career.nation).toBe("JPN");
+    expect(career.club).toBe("TEAM ROY");
+    expect(career.fisCode).toBe("6288");
+    expect(career.age).toBe(30);
+    expect(career.results).toHaveLength(2);
+    expect(career.results[0]).toMatchObject({
+      date: "2026-01-04",
+      season: "2025/26",
+      place: "Innsbruck",
+      categoryCode: "WC",
+      position: 1,
+      isFourHills: true,
+    });
+    expect(career.results[1]).toMatchObject({
+      date: "2022-02-12",
+      season: "2021/22",
+      categoryCode: "OWG",
+      position: 2,
+      isFourHills: false,
+    });
   });
 });

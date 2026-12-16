@@ -1,4 +1,6 @@
 import type {
+  AthleteCareerProfile,
+  AthleteCareerResult,
   CurrentJumperState,
   HillWeatherSnapshot,
   JudgeScoreItem,
@@ -17,8 +19,10 @@ import { matchHillProfile } from "../../shared/hills";
 
 const FIS_LIVE_BASE = "https://live.fis.novius.net";
 const FIS_LIVE_FALLBACK = "https://live.fis-ski.com";
+const FIS_WEB_BASE = "https://www.fis-ski.com";
 const BERKUTSCHI_BASE = "https://live.berkutschi.com";
-const USER_AGENT = "Mozilla/5.0 (compatible; SportsLiveHub/1.1)";
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const PRESET_EVENTS: SkiJumpingPresetEvent[] = [
   {
@@ -1173,9 +1177,412 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
     presets,
     nextUpcoming,
     schedule,
-    overallWc,
+    overallWc: await resolveFullOverallWc(overallWc),
     calendarGeneratedUtc,
   };
+}
+
+function getCurrentFisSeasonCode(nowMs = Date.now()): number {
+  const d = new Date(nowMs);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth() + 1;
+  return month >= 7 ? year + 1 : year;
+}
+
+function titleCaseWord(w: string): string {
+  return w
+    .toLowerCase()
+    .replace(/(^|[\s-])(\p{L})/gu, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+}
+
+function isAllCapsToken(part: string): boolean {
+  return part.length >= 2 && part === part.toUpperCase() && /\p{L}/u.test(part);
+}
+
+function formatFisUpperSurname(raw: string): string {
+  const cleaned = stripTags(raw).trim();
+  if (!cleaned) return "";
+  const parts = cleaned.split(/\s+/);
+
+  // Fall 1: "EMBACHER Stephan" / "DE CRIGNIS Alessio" (Nachname in Großbuchstaben am Anfang)
+  const leadingUpper: string[] = [];
+  let idx = 0;
+  while (idx < parts.length && isAllCapsToken(parts[idx])) {
+    leadingUpper.push(parts[idx]);
+    idx += 1;
+  }
+  if (leadingUpper.length > 0 && idx < parts.length) {
+    return `${parts.slice(idx).join(" ")} ${titleCaseWord(leadingUpper.join(" "))}`.trim();
+  }
+
+  // Fall 2: "Ryoyu KOBAYASHI" (Vorname zuerst, Nachname in Großbuchstaben am Ende – z.B. in athlete-biography.html)
+  return parts.map((p) => (isAllCapsToken(p) ? titleCaseWord(p) : p)).join(" ");
+}
+
+/**
+ * Parst die vollständige FIS-Weltcup-Gesamtwertung aus `cup-standings.html`
+ * inkl. `competitorId` für den klickbaren Karriere-Steckbrief.
+ */
+export function parseFisCupStandingsHtml(html: string): OverallWcEntry[] {
+  const entries: OverallWcEntry[] = [];
+  const seen = new Set<string>();
+  const rowRe =
+    /<a[^>]*class="[^"]*table-row[^"]*"[^>]*href="[^"]*competitorid=(\d+)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
+
+  for (const m of rowRe[Symbol.matchAll](html)) {
+    const competitorId = m[1];
+    const body = m[2];
+    if (!competitorId || seen.has(competitorId)) continue;
+
+    const nameMatch = body.match(
+      /<div[^>]*class="[^"]*justify-left\s+bold[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const nationMatch = body.match(
+      /<span[^>]*class="[^"]*country__name-short[^"]*"[^>]*>([\s\S]*?)<\/span>/i,
+    );
+    const numCells = [
+      ...body.matchAll(/<div[^>]*class="[^"]*justify-right\s+bold[^"]*"[^>]*>([\s\S]*?)<\/div>/gi),
+    ]
+      .map((x) => parseNumber(stripTags(x[1])))
+      .filter((n): n is number => n !== null);
+
+    const name = nameMatch ? formatFisUpperSurname(nameMatch[1]) : "";
+    const nation = nationMatch ? stripTags(nationMatch[1]).toUpperCase() : "";
+    const rank = numCells[0] ?? null;
+    const points = numCells[1] ?? null;
+
+    if (!name || rank === null || points === null) continue;
+    seen.add(competitorId);
+    entries.push({
+      rank: Math.round(rank),
+      name,
+      nation,
+      points: Math.round(points),
+      competitorId,
+    });
+  }
+
+  entries.sort((a, b) => a.rank - b.rank || b.points - a.points || a.name.localeCompare(b.name));
+  return entries;
+}
+
+const fullWcMemCache = new Map<string, { data: OverallWcEntry[]; expiresAt: number }>();
+
+export async function fetchFullOverallWorldCup(
+  gender: "m" | "l",
+  seasonCode = getCurrentFisSeasonCode(),
+): Promise<OverallWcEntry[]> {
+  const gCode = gender === "l" ? "W" : "M";
+  const cacheKey = `wc-${seasonCode}-${gCode}`;
+  const now = Date.now();
+  const mem = fullWcMemCache.get(cacheKey);
+  if (mem && mem.expiresAt > now) return mem.data;
+
+  const edgeKey = new Request(`https://cache.sports-live-hub.internal/fis-standings/${cacheKey}`);
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (cache) {
+      const hit = await cache.match(edgeKey);
+      if (hit) {
+        const parsed = (await hit.json()) as OverallWcEntry[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          fullWcMemCache.set(cacheKey, { data: parsed, expiresAt: now + 900_000 });
+          return parsed;
+        }
+      }
+    }
+  } catch {
+    // Ignore edge cache errors in tests
+  }
+
+  try {
+    const url = `${FIS_WEB_BASE}/DB/ski-jumping/cup-standings.html?sectorcode=JP&seasoncode=${seasonCode}&cupcode=WC&disciplinecode=ALL&gendercode=${gCode}`;
+    const resp = await fetch(url, {
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9,de;q=0.8",
+      },
+    });
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const parsed = parseFisCupStandingsHtml(html);
+    if (parsed.length > 0) {
+      fullWcMemCache.set(cacheKey, { data: parsed, expiresAt: now + 900_000 });
+      try {
+        const cache = (caches as unknown as { default?: Cache }).default;
+        if (cache) {
+          await cache.put(
+            edgeKey,
+            new Response(JSON.stringify(parsed), {
+              headers: {
+                "Content-Type": "application/json",
+                "Cache-Control": "public, max-age=900",
+              },
+            }),
+          );
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    return parsed;
+  } catch {
+    return [];
+  }
+}
+
+async function resolveFullOverallWc(fallback: {
+  men: OverallWcEntry[];
+  women: OverallWcEntry[];
+}): Promise<{ men: OverallWcEntry[]; women: OverallWcEntry[] }> {
+  const [menFull, womenFull] = await Promise.all([
+    fetchFullOverallWorldCup("m"),
+    fetchFullOverallWorldCup("l"),
+  ]);
+  return {
+    men: menFull.length > 0 ? menFull : fallback.men,
+    women: womenFull.length > 0 ? womenFull : fallback.women,
+  };
+}
+
+function parseFisDateToIsoAndSeason(rawDate: string): {
+  iso: string;
+  seasonCode: number;
+  season: string;
+  month: number;
+  day: number;
+} | null {
+  const m = rawDate.trim().match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  if (!Number.isFinite(day) || !Number.isFinite(month) || !Number.isFinite(year)) return null;
+  const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const seasonCode = month >= 7 ? year + 1 : year;
+  const season = `${seasonCode - 1}/${String(seasonCode).slice(-2)}`;
+  return { iso, seasonCode, season, month, day };
+}
+
+function detectFourHills(categoryCode: string, place: string, month: number, day: number): boolean {
+  if (categoryCode !== "WC") return false;
+  const isVenue = /oberstdorf|garmisch|innsbruck|bischofshofen/i.test(place);
+  if (!isVenue) return false;
+  return (month === 12 && day >= 26) || (month === 1 && day <= 8);
+}
+
+function detectSkiFlying(categoryCode: string, place: string, discipline: string): boolean {
+  if (categoryCode === "SFWC") return true;
+  if (/flying|skiflug/i.test(discipline)) return true;
+  if (categoryCode === "WC" && /planica|vikersund|kulm|mitterndorf|tauplitz|harrachov/i.test(place)) {
+    return true;
+  }
+  return false;
+}
+
+function extractProfileInfoValue(html: string, id: string): string | null {
+  const re = new RegExp(
+    `<li[^>]*id="${id}"[^>]*>[\\s\\S]*?<span[^>]*class="[^"]*profile-info__value[^"]*"[^>]*>([\\s\\S]*?)<\\/span>`,
+    "i",
+  );
+  const m = html.match(re);
+  if (!m) return null;
+  const val = stripTags(m[1]).trim();
+  return val || null;
+}
+
+/**
+ * Parst die vollständige FIS-Athleten-Biografie & Karriere-Ergebnisseite
+ * (`athlete-biography.html?sectorcode=JP&competitorid=<id>&type=result&limit=1000`).
+ */
+export function parseFisAthleteBiographyHtml(
+  competitorId: string,
+  html: string,
+): AthleteCareerProfile {
+  const h1Match = html.match(/<h1[^>]*class="[^"]*athlete-profile__name[^"]*"[^>]*>([\s\S]*?)<\/h1>/i);
+  let name = `Athlet #${competitorId}`;
+  if (h1Match) {
+    // Button/Audio-Markup aus der H1 entfernen
+    const cleanH1 = h1Match[1]
+      .replace(/<button[\s\S]*?<\/button>/gi, " ")
+      .replace(/<audio[\s\S]*?<\/audio>/gi, " ");
+    const formatted = formatFisUpperSurname(cleanH1);
+    if (formatted) name = formatted;
+  }
+
+  const clubMatch = html.match(/<div[^>]*class="[^"]*athlete-profile__team[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+  const club = clubMatch ? stripTags(clubMatch[1]).trim() || null : null;
+
+  const nationBlockMatch = html.match(
+    /<div[^>]*class="[^"]*athlete-profile__country[^"]*"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/i,
+  );
+  const nationScope = nationBlockMatch ? nationBlockMatch[1] : html.slice(0, 15000);
+  const nationShortMatch = nationScope.match(
+    /<span[^>]*class="[^"]*country__name-short[^"]*"[^>]*>([\s\S]*?)<\/span>/i,
+  );
+  const nationFullMatch = nationScope.match(
+    /<span[^>]*class="[^"]*country__name"[^>]*>([\s\S]*?)<\/span>/i,
+  );
+  const nation = nationShortMatch ? stripTags(nationShortMatch[1]).toUpperCase() : "";
+  const countryName = nationFullMatch ? stripTags(nationFullMatch[1]).trim() || null : null;
+
+  const fisCode = extractProfileInfoValue(html, "FIS Code");
+  const birthdate = extractProfileInfoValue(html, "Birthdate");
+  const ageStr = extractProfileInfoValue(html, "Age");
+  const age = ageStr ? parseNumber(ageStr) : null;
+  const status = extractProfileInfoValue(html, "Status");
+  const skis = extractProfileInfoValue(html, "Skis");
+
+  const resultsIdx = html.indexOf('id="results-body"');
+  const resultsScope = resultsIdx >= 0 ? html.slice(resultsIdx) : html;
+  const results: AthleteCareerResult[] = [];
+  const seasonSet = new Set<string>();
+
+  const rowRe =
+    /<a[^>]*class="[^"]*table-row[^"]*"[^>]*href="([^"]*raceid=(\d+)[^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+
+  for (const m of rowRe[Symbol.matchAll](resultsScope)) {
+    const href = m[1];
+    const raceId = m[2];
+    const body = m[3];
+
+    const dateMatch = body.match(
+      /<div[^>]*class="[^"]*g-xs-4[^"]*justify-left[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const parsedDate = dateMatch ? parseFisDateToIsoAndSeason(stripTags(dateMatch[1])) : null;
+    if (!parsedDate) continue;
+
+    const placeMatch = body.match(
+      /<div[^>]*class="[^"]*g-md\s+g-lg\s+justify-left\s+hidden-sm-down[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const place = placeMatch ? stripTags(placeMatch[1]).trim() : "";
+
+    const ctryMatch = body.match(
+      /<span[^>]*class="[^"]*country__name-short[^"]*"[^>]*>([\s\S]*?)<\/span>/i,
+    );
+    const country = ctryMatch ? stripTags(ctryMatch[1]).toUpperCase() : "";
+
+    const catCodeMatch = body.match(
+      /<div[^>]*class="[^"]*hidden-sm-up[^"]*"[^>]*>([^<]{1,12})<\/div>/i,
+    );
+    const catNameMatch = body.match(
+      /<div[^>]*class="[^"]*g-md-5\s+g-lg-5\s+justify-left\s+hidden-sm-down[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const discMatch = body.match(
+      /<div[^>]*class="[^"]*g-md-3\s+g-lg-3\s+justify-left\s+hidden-sm-down[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const posMatch = body.match(
+      /<div[^>]*class="[^"]*g-xs-24\s+g-sm\s+g-md\s+g-lg\s+justify-right[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+
+    const categoryCode = catCodeMatch ? stripTags(catCodeMatch[1]).toUpperCase() : "OTHER";
+    const categoryName = catNameMatch ? stripTags(catNameMatch[1]).trim() : categoryCode;
+    const discipline = discMatch ? stripTags(discMatch[1]).trim() : "Individual";
+    const positionText = posMatch ? stripTags(posMatch[1]).trim() || "—" : "—";
+    const posNum = /^\d+$/.test(positionText) ? Number(positionText) : null;
+
+    seasonSet.add(parsedDate.season);
+    results.push({
+      raceId,
+      date: parsedDate.iso,
+      season: parsedDate.season,
+      seasonCode: parsedDate.seasonCode,
+      place,
+      country,
+      categoryCode,
+      categoryName,
+      discipline,
+      position: posNum,
+      positionText,
+      isFourHills: detectFourHills(categoryCode, place, parsedDate.month, parsedDate.day),
+      isSkiFlying: detectSkiFlying(categoryCode, place, discipline),
+      isTeam: /team|mixed/i.test(discipline),
+      isQualification: /qual/i.test(discipline),
+      fisUrl: href.startsWith("http") ? href : `${FIS_WEB_BASE}${href}`,
+    });
+  }
+
+  const seasons = [...seasonSet].sort((a, b) => b.localeCompare(a));
+
+  return {
+    competitorId,
+    fisCode,
+    name,
+    nation,
+    countryName,
+    club,
+    birthdate,
+    age,
+    status,
+    skis,
+    fisProfileUrl: `${FIS_WEB_BASE}/DB/general/athlete-biography.html?sectorcode=JP&competitorid=${competitorId}&type=result`,
+    seasons,
+    results,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+const athleteMemCache = new Map<string, { data: AthleteCareerProfile; expiresAt: number }>();
+
+export async function fetchFisAthleteCareer(competitorIdRaw: string): Promise<AthleteCareerProfile> {
+  const competitorId = competitorIdRaw.replace(/[^\d]/g, "");
+  if (!competitorId) {
+    throw new Error("Ungültige FIS Competitor-ID");
+  }
+
+  const now = Date.now();
+  const mem = athleteMemCache.get(competitorId);
+  if (mem && mem.expiresAt > now) return mem.data;
+
+  const edgeKey = new Request(`https://cache.sports-live-hub.internal/fis-athlete/${competitorId}`);
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (cache) {
+      const hit = await cache.match(edgeKey);
+      if (hit) {
+        const parsed = (await hit.json()) as AthleteCareerProfile;
+        athleteMemCache.set(competitorId, { data: parsed, expiresAt: now + 1800_000 });
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore edge cache errors in tests
+  }
+
+  const url = `${FIS_WEB_BASE}/DB/general/athlete-biography.html?sectorcode=JP&competitorid=${competitorId}&type=result&limit=1000`;
+  const resp = await fetch(url, {
+    headers: {
+      "User-Agent": USER_AGENT,
+      Accept: "text/html,application/xhtml+xml",
+      "Accept-Language": "en-US,en;q=0.9,de;q=0.8",
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(`FIS Athleten-Profil nicht erreichbar (HTTP ${resp.status})`);
+  }
+  const html = await resp.text();
+  const profile = parseFisAthleteBiographyHtml(competitorId, html);
+
+  athleteMemCache.set(competitorId, { data: profile, expiresAt: now + 1800_000 });
+  try {
+    const cache = (caches as unknown as { default?: Cache }).default;
+    if (cache && profile.results.length > 0) {
+      await cache.put(
+        edgeKey,
+        new Response(JSON.stringify(profile), {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "public, max-age=1800",
+          },
+        }),
+      );
+    }
+  } catch {
+    // Ignore
+  }
+
+  return profile;
 }
 
 export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingLivePayload> {

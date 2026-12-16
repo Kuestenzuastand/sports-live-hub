@@ -113,6 +113,55 @@ export interface OverallWcEntry {
   name: string;
   nation: string;
   points: number;
+  competitorId?: string | null;
+}
+
+export type AthleteResultCategoryFilter =
+  | "ALL"
+  | "WC"
+  | "4HT"
+  | "WSC"
+  | "OWG"
+  | "SFWC"
+  | "SF"
+  | "GP"
+  | "COC"
+  | "OTHER";
+
+export interface AthleteCareerResult {
+  raceId: string;
+  date: string;
+  season: string;
+  seasonCode: number;
+  place: string;
+  country: string;
+  categoryCode: string;
+  categoryName: string;
+  discipline: string;
+  position: number | null;
+  positionText: string;
+  isFourHills: boolean;
+  isSkiFlying: boolean;
+  isTeam: boolean;
+  isQualification: boolean;
+  fisUrl: string;
+}
+
+export interface AthleteCareerProfile {
+  competitorId: string;
+  fisCode: string | null;
+  name: string;
+  nation: string;
+  countryName: string | null;
+  club: string | null;
+  birthdate: string | null;
+  age: number | null;
+  status: string | null;
+  skis: string | null;
+  fisProfileUrl: string;
+  seasons: string[];
+  results: AthleteCareerResult[];
+  fetchedAt: string;
 }
 
 export interface SkiJumpingPresetEvent {

@@ -29,7 +29,9 @@ import {
   computeLiveWcProjection,
   computeTop30FinalCut,
   hillMeterValue,
+  normalizeAthleteKey,
 } from "./analytics";
+import { AthleteCareerModal } from "./AthleteCareerModal";
 import { FourHillsKoPanel } from "./FourHillsKoPanel";
 import { HillWindVisualizer } from "./HillWindVisualizer";
 import { MarkerControls } from "./MarkerPopover";
@@ -115,9 +117,16 @@ export function SkiJumpingView({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [activeAlert, setActiveAlert] = useState<AlertNotice | null>(null);
 
-  // Event-Drawer & aufklappbare Athleten-Zeile
+  // Event-Drawer & aufklappbare Athleten-Zeile + FIS Karriere-Profil
   const [eventSheetOpen, setEventSheetOpen] = useState<boolean>(false);
   const [eventSearch, setEventSearch] = useState<string>("");
+  const [gwcSearch, setGwcSearch] = useState<string>("");
+  const [gwcNationFilter, setGwcNationFilter] = useState<string>("ALL");
+  const [selectedAthlete, setSelectedAthlete] = useState<{
+    competitorId: string;
+    name: string;
+    nation: string;
+  } | null>(null);
   const [expandedBib, setExpandedBib] = useState<number | null>(null);
   const [tagDrafts, setTagDrafts] = useState<Record<string, string>>({});
 
@@ -373,6 +382,18 @@ export function SkiJumpingView({
       .filter((x) => Boolean(x.marker?.isFavorite || x.marker?.color));
   }, [data, getMarker]);
 
+  const competitorIdByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const list of [eventsMeta?.overallWc.men ?? [], eventsMeta?.overallWc.women ?? []]) {
+      for (const e of list) {
+        if (e.competitorId) {
+          map.set(normalizeAthleteKey(e.name), e.competitorId);
+        }
+      }
+    }
+    return map;
+  }, [eventsMeta]);
+
   const gwcProjection = useMemo(() => {
     const baseList =
       gwcGender === "l" ? eventsMeta?.overallWc.women ?? [] : eventsMeta?.overallWc.men ?? [];
@@ -387,6 +408,29 @@ export function SkiJumpingView({
       rows: computeLiveWcProjection(baseList, eventMatchesGender ? raceRows : [], addLivePoints),
     };
   }, [gwcGender, eventsMeta, data, selectedPreset]);
+
+  const filteredGwcRows = useMemo(() => {
+    const q = gwcSearch.trim().toLowerCase();
+    return gwcProjection.rows.filter((r) => {
+      if (gwcNationFilter !== "ALL" && r.nation !== gwcNationFilter) return false;
+      if (q && !r.name.toLowerCase().includes(q) && !r.nation.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [gwcProjection.rows, gwcSearch, gwcNationFilter]);
+
+  const gwcTopNations = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of gwcProjection.rows) {
+      if (!r.nation) continue;
+      counts.set(r.nation, (counts.get(r.nation) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 7)
+      .map(([nat]) => nat);
+  }, [gwcProjection.rows]);
 
   const filteredPresets = useMemo(() => {
     const all = eventsMeta?.presets ?? [];
@@ -606,7 +650,7 @@ export function SkiJumpingView({
       {error && <div className="err-banner">FIS Live Hinweis: {error}</div>}
 
       {/* =========================================================
-          TAB 4: GESAMTWELTCUP (Gelbes Trikot)
+          TAB 4: GESAMTWELTCUP (Vollständige FIS-Liste + Klick für Karriere)
          ========================================================= */}
       {activeTab === "gwc" ? (
         <div className="panel">
@@ -615,30 +659,95 @@ export function SkiJumpingView({
               <h3 className="panel-title">
                 <IconTrophy size={16} />
                 {gwcProjection.addLivePoints ? "Virtuelles Gelbes Trikot" : "Gesamtweltcup"}
+                <span className="pill muted num">{gwcProjection.rows.length}</span>
               </h3>
               <div className="muted-text" style={{ fontSize: "0.74rem", marginTop: "0.14rem" }}>
                 {gwcProjection.addLivePoints
-                  ? "Live-Hochrechnung aus laufendem Bewerb"
-                  : "Offizieller FIS-Stand · rechnet bei Live-Springen automatisch hoch"}
+                  ? "Live-Hochrechnung aus laufendem Bewerb · Springer anklicken für Karriere-Historie"
+                  : "Vollständige FIS-Weltcup-Liste · Springer anklicken für Ergebnisse aller Saisons"}
               </div>
             </div>
             <div style={{ display: "flex", gap: "0.3rem" }}>
-              <button type="button" className={`btn ${gwcGender === "m" ? "primary" : ""}`} onClick={() => setGwcGender("m")}>
+              <button
+                type="button"
+                className={`btn ${gwcGender === "m" ? "primary" : ""}`}
+                onClick={() => {
+                  setGwcGender("m");
+                  setGwcNationFilter("ALL");
+                }}
+              >
                 Herren
               </button>
-              <button type="button" className={`btn ${gwcGender === "l" ? "primary" : ""}`} onClick={() => setGwcGender("l")}>
+              <button
+                type="button"
+                className={`btn ${gwcGender === "l" ? "primary" : ""}`}
+                onClick={() => {
+                  setGwcGender("l");
+                  setGwcNationFilter("ALL");
+                }}
+              >
                 Damen
               </button>
             </div>
           </div>
 
+          {/* Suche & Nationen-Filter für die komplette Liste */}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", alignItems: "center", marginBottom: "0.65rem" }}>
+            <input
+              type="text"
+              placeholder="Springer oder Nation suchen…"
+              value={gwcSearch}
+              onChange={(e) => setGwcSearch(e.target.value)}
+              style={{ flex: "1 1 180px", minWidth: 0 }}
+            />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.28rem" }}>
+              <button
+                type="button"
+                className={`btn ${gwcNationFilter === "ALL" ? "active-live" : ""}`}
+                style={{ padding: "0.22rem 0.48rem", fontSize: "0.71rem" }}
+                onClick={() => setGwcNationFilter("ALL")}
+              >
+                Alle
+              </button>
+              {gwcTopNations.map((nat) => (
+                <button
+                  key={nat}
+                  type="button"
+                  className={`btn ${gwcNationFilter === nat ? "active-live" : ""}`}
+                  style={{ padding: "0.22rem 0.48rem", fontSize: "0.71rem" }}
+                  onClick={() => setGwcNationFilter(gwcNationFilter === nat ? "ALL" : nat)}
+                >
+                  {nat}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="lb-list">
-            {gwcProjection.rows.map((row) => {
+            {filteredGwcRows.map((row) => {
               const mk = getMarker(row.name);
               const accent = mk?.color ?? (mk?.isFavorite || row.projectedRank === 1 ? "#f5b82e" : "var(--border-bright)");
+              const compId = row.competitorId ?? competitorIdByName.get(normalizeAthleteKey(row.name)) ?? null;
               return (
-                <div key={row.name} className="lb-item">
-                  <div className="lb-row" style={{ cursor: "default" }}>
+                <div key={`${row.name}-${row.competitorId ?? row.projectedRank}`} className="lb-item">
+                  <div
+                    className="lb-row"
+                    role={compId ? "button" : undefined}
+                    tabIndex={compId ? 0 : undefined}
+                    style={{ cursor: compId ? "pointer" : "default" }}
+                    onClick={() => {
+                      if (compId) {
+                        setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (compId && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
+                      }
+                    }}
+                    title={compId ? `${row.name} – FIS Karriere & alle Saison-Ergebnisse öffnen` : undefined}
+                  >
                     <div className="lb-left">
                       <span className={`lb-rank ${row.projectedRank <= 3 ? "top3" : ""}`}>
                         {row.projectedRank}
@@ -661,11 +770,22 @@ export function SkiJumpingView({
                           {row.liveRacePoints > 0 && (
                             <span style={{ color: "var(--green)" }}>· +{row.liveRacePoints} Event</span>
                           )}
+                          {compId && <span style={{ color: "var(--sport-accent)" }}>· Karriere ›</span>}
                         </div>
                       </div>
                     </div>
-                    <div className="lb-right">
-                      <div>
+                    <div
+                      className="lb-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div
+                        style={{ cursor: compId ? "pointer" : "default" }}
+                        onClick={() => {
+                          if (compId) {
+                            setSelectedAthlete({ competitorId: compId, name: row.name, nation: row.nation });
+                          }
+                        }}
+                      >
                         <div className="lb-primary-val num">{row.projectedPoints}</div>
                         <div className="lb-secondary-val num">
                           {row.gapToYellow === 0 ? "Führt" : `-${row.gapToYellow}`}
@@ -682,6 +802,12 @@ export function SkiJumpingView({
                 </div>
               );
             })}
+
+            {filteredGwcRows.length === 0 && (
+              <div className="muted-text center" style={{ padding: "1.4rem 1rem", fontSize: "0.82rem" }}>
+                Keine Springer für diesen Filter gefunden.
+              </div>
+            )}
           </div>
         </div>
       ) : !eventsLoaded ? (
@@ -1145,7 +1271,27 @@ export function SkiJumpingView({
                                 style={{ width: "118px", padding: "0.24rem 0.45rem", fontSize: "0.74rem" }}
                               />
 
-                              <div style={{ display: "inline-flex", gap: "4px", marginLeft: "auto" }}>
+                              <div style={{ display: "inline-flex", gap: "4px", marginLeft: "auto", flexWrap: "wrap" }}>
+                                {(() => {
+                                  const compId = competitorIdByName.get(normalizeAthleteKey(r.name));
+                                  if (!compId) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      className="btn"
+                                      style={{ padding: "0.22rem 0.5rem", fontSize: "0.72rem" }}
+                                      onClick={() =>
+                                        setSelectedAthlete({
+                                          competitorId: compId,
+                                          name: r.name,
+                                          nation: r.nation,
+                                        })
+                                      }
+                                    >
+                                      Karriere
+                                    </button>
+                                  );
+                                })()}
                                 <button
                                   type="button"
                                   className="btn"
@@ -1298,6 +1444,14 @@ export function SkiJumpingView({
           </div>
         </div>
       </AppSheet>
+
+      {/* FIS ATHLETEN KARRIERE-PROFIL (Saisonübergreifend + Filter WC / 4HT / WM / Olympia / Skifliegen) */}
+      <AthleteCareerModal
+        competitorId={selectedAthlete?.competitorId ?? null}
+        fallbackName={selectedAthlete?.name}
+        fallbackNation={selectedAthlete?.nation}
+        onClose={() => setSelectedAthlete(null)}
+      />
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import type {
+  AthleteCareerProfile,
+  OverallWcEntry,
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
 } from "../../shared/ski-jumping";
@@ -25,6 +27,23 @@ export function getSkiJumpingEvents(): Promise<SkiJumpingEventsPayload> {
 
 export function getSkiJumpingLive(codex: string): Promise<SkiJumpingLivePayload> {
   return apiFetch<SkiJumpingLivePayload>(`/api/v1/ski-jumping/live/${encodeURIComponent(codex)}`);
+}
+
+export function getSkiJumpingStandings(
+  gender: "m" | "l",
+  season?: number,
+): Promise<{ gender: "m" | "l"; entries: OverallWcEntry[] }> {
+  const q = new URLSearchParams({ gender });
+  if (season) q.set("season", String(season));
+  return apiFetch<{ gender: "m" | "l"; entries: OverallWcEntry[] }>(
+    `/api/v1/ski-jumping/standings?${q.toString()}`,
+  );
+}
+
+export function getSkiJumpingAthleteCareer(competitorId: string): Promise<AthleteCareerProfile> {
+  return apiFetch<AthleteCareerProfile>(
+    `/api/v1/ski-jumping/athlete/${encodeURIComponent(competitorId)}`,
+  );
 }
 
 export function getF1Sessions(year: number): Promise<{ year: number; sessions: F1SessionSummary[] }> {
