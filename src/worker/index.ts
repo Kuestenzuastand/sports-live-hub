@@ -205,7 +205,10 @@ export default {
 
       const sjAthleteMatch = pathname.match(/^\/api\/v1\/ski-jumping\/athlete\/(\d{1,10})$/);
       if (sjAthleteMatch) {
-        const profile = await fetchFisAthleteCareer(sjAthleteMatch[1]);
+        const profile = await fetchFisAthleteCareer(
+          sjAthleteMatch[1],
+          env.SKI_CALENDAR_STATUS_URL || DEFAULT_CALENDAR_STATUS_URL,
+        );
         return jsonResponse(profile, 200, 900);
       }
 

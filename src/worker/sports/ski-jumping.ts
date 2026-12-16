@@ -1336,9 +1336,14 @@ async function resolveFullOverallWc(fallback: {
   men: OverallWcEntry[];
   women: OverallWcEntry[];
 }): Promise<{ men: OverallWcEntry[]; women: OverallWcEntry[] }> {
+  const hasFullFallbackMen = fallback.men.length > 15 && fallback.men.some((e) => Boolean(e.competitorId));
+  const hasFullFallbackWomen = fallback.women.length > 15 && fallback.women.some((e) => Boolean(e.competitorId));
+  if (hasFullFallbackMen && hasFullFallbackWomen) {
+    return fallback;
+  }
   const [menFull, womenFull] = await Promise.all([
-    fetchFullOverallWorldCup("m"),
-    fetchFullOverallWorldCup("l"),
+    hasFullFallbackMen ? Promise.resolve(fallback.men) : fetchFullOverallWorldCup("m"),
+    hasFullFallbackWomen ? Promise.resolve(fallback.women) : fetchFullOverallWorldCup("l"),
   ]);
   return {
     men: menFull.length > 0 ? menFull : fallback.men,
@@ -1525,7 +1530,10 @@ export function parseFisAthleteBiographyHtml(
 
 const athleteMemCache = new Map<string, { data: AthleteCareerProfile; expiresAt: number }>();
 
-export async function fetchFisAthleteCareer(competitorIdRaw: string): Promise<AthleteCareerProfile> {
+export async function fetchFisAthleteCareer(
+  competitorIdRaw: string,
+  calendarStatusUrl?: string,
+): Promise<AthleteCareerProfile> {
   const competitorId = competitorIdRaw.replace(/[^\d]/g, "");
   if (!competitorId) {
     throw new Error("Ungültige FIS Competitor-ID");
@@ -1550,6 +1558,42 @@ export async function fetchFisAthleteCareer(competitorIdRaw: string): Promise<At
     // Ignore edge cache errors in tests
   }
 
+  // 1. Primärquelle: vorgecachte GitHub-Pages-JSON-Dateien aus unserem FIS-Sync (20ms, kein FIS-WAF-Block auf Cloudflare-IPs!)
+  if (calendarStatusUrl) {
+    try {
+      const baseDir = calendarStatusUrl.replace(/\/[^/]*$/, "");
+      const ghResp = await fetch(`${baseDir}/athletes/${competitorId}.json`, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      });
+      if (ghResp.ok) {
+        const ghProfile = (await ghResp.json()) as AthleteCareerProfile;
+        if (ghProfile && Array.isArray(ghProfile.results)) {
+          athleteMemCache.set(competitorId, { data: ghProfile, expiresAt: now + 1800_000 });
+          try {
+            const cache = (caches as unknown as { default?: Cache }).default;
+            if (cache) {
+              await cache.put(
+                edgeKey,
+                new Response(JSON.stringify(ghProfile), {
+                  headers: {
+                    "Content-Type": "application/json",
+                    "Cache-Control": "public, max-age=1800",
+                  },
+                }),
+              );
+            }
+          } catch {
+            // Ignore
+          }
+          return ghProfile;
+        }
+      }
+    } catch {
+      // Fallback direkt zu FIS
+    }
+  }
+
+  // 2. Fallback: Direktabruf von fis-ski.com (für Athleten außerhalb der aktuellen WC-Liste)
   const url = `${FIS_WEB_BASE}/DB/general/athlete-biography.html?sectorcode=JP&competitorid=${competitorId}&type=result&limit=1000`;
   const resp = await fetch(url, {
     headers: {
