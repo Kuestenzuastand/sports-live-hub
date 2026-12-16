@@ -1558,13 +1558,27 @@ export async function fetchFisAthleteCareer(
     // Ignore edge cache errors in tests
   }
 
-  // 1. Primärquelle: vorgecachte GitHub-Pages-JSON-Dateien aus unserem FIS-Sync (20ms, kein FIS-WAF-Block auf Cloudflare-IPs!)
+  // 1. Primärquelle: vorgecachte GitHub-Pages-JSON-Dateien + raw.githubusercontent.com Backup
+  //    (20ms, kein FIS-WAF-Block auf Cloudflare-IPs, und cacheTtlByStatus verhindert 404-Caching!)
+  const candidateJsonUrls: string[] = [];
   if (calendarStatusUrl) {
+    const baseDir = calendarStatusUrl.replace(/\/[^/]*$/, "");
+    candidateJsonUrls.push(`${baseDir}/athletes/${competitorId}.json`);
+    const ghPagesMatch = baseDir.match(/^https:\/\/([^.]+)\.github\.io\/([^/]+)/i);
+    if (ghPagesMatch) {
+      candidateJsonUrls.push(
+        `https://raw.githubusercontent.com/${ghPagesMatch[1]}/${ghPagesMatch[2]}/main/docs/athletes/${competitorId}.json`,
+      );
+    }
+  }
+
+  let cdnDebug = "";
+  for (const jsonUrl of candidateJsonUrls) {
     try {
-      const baseDir = calendarStatusUrl.replace(/\/[^/]*$/, "");
-      const ghResp = await fetch(`${baseDir}/athletes/${competitorId}.json`, {
+      const ghResp = await fetch(jsonUrl, {
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-      });
+        cf: { cacheTtlByStatus: { "200-299": 900, "400-599": 0 } },
+      } as RequestInit);
       if (ghResp.ok) {
         const ghProfile = (await ghResp.json()) as AthleteCareerProfile;
         if (ghProfile && Array.isArray(ghProfile.results)) {
@@ -1587,9 +1601,11 @@ export async function fetchFisAthleteCareer(
           }
           return ghProfile;
         }
+      } else {
+        cdnDebug += `[CDN ${ghResp.status}] `;
       }
     } catch {
-      // Fallback direkt zu FIS
+      cdnDebug += "[CDN err] ";
     }
   }
 
@@ -1603,7 +1619,7 @@ export async function fetchFisAthleteCareer(
     },
   });
   if (!resp.ok) {
-    throw new Error(`FIS Athleten-Profil nicht erreichbar (HTTP ${resp.status})`);
+    throw new Error(`FIS Athleten-Profil nicht erreichbar (${cdnDebug}FIS HTTP ${resp.status})`);
   }
   const html = await resp.text();
   const profile = parseFisAthleteBiographyHtml(competitorId, html);

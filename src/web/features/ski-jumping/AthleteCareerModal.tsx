@@ -68,6 +68,7 @@ export function AthleteCareerModal({
   const [podiumFilter, setPodiumFilter] = useState<"all" | "top3" | "win">("all");
   const [placeSearch, setPlaceSearch] = useState<string>("");
   const [visibleLimit, setVisibleLimit] = useState<number>(80);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
 
   useEffect(() => {
     if (!competitorId) {
@@ -86,6 +87,16 @@ export function AthleteCareerModal({
     setVisibleLimit(80);
 
     getSkiJumpingAthleteCareer(competitorId)
+      .catch(async (apiErr) => {
+        // Client-Fallback direkt über GitHub Pages CDN (CORS *), falls der Worker-Edge-Cache kurz klemmt
+        const cdnResp = await fetch(
+          `https://kuestenzuastand.github.io/fis-skispringen-kalender/athletes/${encodeURIComponent(competitorId)}.json`,
+        );
+        if (cdnResp.ok) {
+          return (await cdnResp.json()) as AthleteCareerProfile;
+        }
+        throw apiErr;
+      })
       .then((res) => {
         if (!cancelled) setProfile(res);
       })
@@ -99,7 +110,7 @@ export function AthleteCareerModal({
     return () => {
       cancelled = true;
     };
-  }, [competitorId]);
+  }, [competitorId, retryNonce]);
 
   const categoryCounts = useMemo(() => {
     const all = profile?.results ?? [];
@@ -165,7 +176,12 @@ export function AthleteCareerModal({
       {loading ? (
         <div className="panel muted-text">Lade gesamte FIS-Karrierehistorie…</div>
       ) : error ? (
-        <div className="err-banner">FIS-Profil konnte nicht geladen werden: {error}</div>
+        <div className="err-banner" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+          <span>FIS-Profil konnte nicht geladen werden: {error}</span>
+          <button type="button" className="btn" onClick={() => setRetryNonce((n) => n + 1)}>
+            Erneut versuchen
+          </button>
+        </div>
       ) : profile ? (
         <>
           {/* Steckbrief-Zeile + direkter Link zu FIS */}
