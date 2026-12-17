@@ -9,6 +9,7 @@ import {
   parseFollowPdaHtml,
   parseLiveXmlVersion,
   parseResultsPdaHtml,
+  parseRssNewsXml,
   parseStartlistPdaHtml,
   resolveBaseEventStatus,
 } from "../sports/ski-jumping";
@@ -309,6 +310,60 @@ describe("FIS Ski Jumping live parsers", () => {
       categoryCode: "OWG",
       position: 2,
       isFourHills: false,
+    });
+  });
+
+  it("parses DSQ/DNS status + reason from results-pda and parses German RSS news feeds", () => {
+    const dsqHtml = `
+      <ul class="jp">
+        <li class="tableheader"><div class="col_rank">Rk</div></li>
+        <li class="dsq">
+          <div class="col_rank">DSQ</div>
+          <div class="col_bib">33</div>
+          <div class="col_name col_athlete"><span class="name"><span class="bold">LINDVIK</span> Marius</span></div>
+          <div class="col_nsa col_flag NOR"><span class="flag-label">NOR</span></div>
+          <div class="col_reason">SCE 4 Suit (crotch)</div>
+        </li>
+        <li class="dns">
+          <div class="col_rank">DNS</div>
+          <div class="col_bib">12</div>
+          <div class="col_name col_athlete"><span class="name"><span class="bold">KUBACKI</span> Dawid</span></div>
+          <div class="col_nsa col_flag POL"><span class="flag-label">POL</span></div>
+        </li>
+      </ul>
+    `;
+    const rows = parseResultsPdaHtml(dsqHtml);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      bib: 33,
+      name: "Marius Lindvik",
+      nation: "NOR",
+      status: "dsq",
+      statusReason: "SCE 4 Suit (crotch)",
+    });
+    expect(rows[1]).toMatchObject({
+      bib: 12,
+      name: "Dawid Kubacki",
+      nation: "POL",
+      status: "dns",
+    });
+
+    const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0"><channel>
+        <item>
+          <title><![CDATA[Tschofenig gewinnt Generalprobe in Engelberg]]></title>
+          <link>https://berkutschi.com/de/front/news/12345</link>
+          <pubDate>Thu, 17 Dec 2026 17:15:00 +0100</pubDate>
+          <description><![CDATA[<p>Starker Auftakt auf der Gross-Titlis-Schanze.</p>]]></description>
+        </item>
+      </channel></rss>
+    `;
+    const news = parseRssNewsXml(rssXml, "Berkutschi");
+    expect(news).toHaveLength(1);
+    expect(news[0]).toMatchObject({
+      title: "Tschofenig gewinnt Generalprobe in Engelberg",
+      source: "Berkutschi",
+      summary: "Starker Auftakt auf der Gross-Titlis-Schanze.",
     });
   });
 });

@@ -9,11 +9,14 @@ import {
   verifySessionToken,
 } from "./auth";
 import {
+  fetchChampionshipMedals,
   fetchFisAthleteCareer,
   fetchSeasonCupStandings,
   fetchSkiJumpingEvents,
   fetchSkiJumpingLive,
+  fetchSkiJumpingNews,
 } from "./sports/ski-jumping";
+export { TippspielRoom } from "./tippspiel-do";
 import {
   fetchF1SessionOverview,
   fetchF1Sessions,
@@ -24,6 +27,7 @@ import {
 
 export interface Env {
   ASSETS?: Fetcher;
+  TIPPSPIEL_DO?: DurableObjectNamespace;
   ACCESS_PASSWORD?: string;
   SKI_CALENDAR_STATUS_URL?: string;
   OPENF1_USERNAME?: string;
@@ -214,8 +218,38 @@ export default {
 
       const sjMatch = pathname.match(/^\/api\/v1\/ski-jumping\/live\/(\d{1,5})$/);
       if (sjMatch) {
-        const payload = await fetchSkiJumpingLive(sjMatch[1]);
-        return jsonResponse(payload, 200, payload.isLiveActive ? 2 : 30);
+        const roundParam = searchParams.get("round");
+        const payload = await fetchSkiJumpingLive(sjMatch[1], roundParam);
+        return jsonResponse(payload, 200, payload.isLiveActive && !roundParam ? 2 : 30);
+      }
+
+      if (pathname === "/api/v1/ski-jumping/news") {
+        const items = await fetchSkiJumpingNews();
+        return jsonResponse({ items, fetchedAt: new Date().toISOString() }, 200, 600);
+      }
+
+      if (pathname === "/api/v1/ski-jumping/medals") {
+        const payload = await fetchChampionshipMedals(
+          env.SKI_CALENDAR_STATUS_URL || DEFAULT_CALENDAR_STATUS_URL,
+        );
+        return jsonResponse(payload, 200, 900);
+      }
+
+      // --- FREUNDE-TIPPSPIEL (SQLite Durable Object) ---
+      if (pathname.startsWith("/api/v1/tippspiel/")) {
+        if (!env.TIPPSPIEL_DO) {
+          return jsonResponse({ error: "Tippspiel-Speicher nicht gebunden" }, 503, 0);
+        }
+        const subPath = pathname.replace(/^\/api\/v1\/tippspiel/, "") || "/state";
+        const stub = env.TIPPSPIEL_DO.get(env.TIPPSPIEL_DO.idFromName("friends-main"));
+        const doResp = await stub.fetch(
+          new Request(`https://tippspiel.internal${subPath}`, {
+            method: request.method,
+            headers: request.headers,
+            body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
+          }),
+        );
+        return withNoIndex(doResp);
       }
 
       // --- FORMEL 1 ---

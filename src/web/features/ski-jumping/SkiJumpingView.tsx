@@ -38,14 +38,21 @@ import {
   normalizeAthleteKey,
 } from "./analytics";
 import { AthleteCareerModal } from "./AthleteCareerModal";
+import { CareerHeadToHeadPanel } from "./CareerHeadToHeadPanel";
+import { FavoritesHomePanel } from "./FavoritesHomePanel";
 import { FourHillsKoPanel } from "./FourHillsKoPanel";
+import { HillsDatabasePanel } from "./HillsDatabasePanel";
 import { HillWindVisualizer } from "./HillWindVisualizer";
 import { MarkerControls } from "./MarkerPopover";
 import { MARKER_COLOR_PRESETS, useJumperMarkers } from "./markers";
+import { MedalsArchivePanel } from "./MedalsArchivePanel";
+import { SeasonCalendarPanel } from "./SeasonCalendarPanel";
 import { SkiJumpingTacticsPanel } from "./SkiJumpingTacticsPanel";
+import { SkiNewsPanel } from "./SkiNewsPanel";
 import { useBerkutschiLiveStream } from "./useBerkutschiLiveStream";
+import { TippspielPanel } from "../tippspiel/TippspielPanel";
 
-export type SkiTab = "live" | "tactics" | "ko" | "gwc";
+export type SkiTab = "live" | "tactics" | "ko" | "gwc" | "tipps";
 
 interface Props {
   activeTab: SkiTab;
@@ -128,6 +135,10 @@ export function SkiJumpingView({
   const [lastEventsCheckAt, setLastEventsCheckAt] = useState<string | null>(null);
   // Standardmäßig Auto-Live: `codex === null` solange kein Bewerb live ist (kein automatisches Archiv!)
   const [codex, setCodex] = useState<string | null>(null);
+  const [selectedRound, setSelectedRound] = useState<string | null>(null);
+  const [towerMode, setTowerMode] = useState<"standings" | "startlist">("standings");
+  const [tacticsSubTab, setTacticsSubTab] = useState<"race" | "h2h" | "hills">("race");
+  const [calendarSubTab, setCalendarSubTab] = useState<"calendar" | "ko" | "medals" | "news">("calendar");
   const [isManualSelection, setIsManualSelection] = useState<boolean>(false);
   const [rawData, setRawData] = useState<SkiJumpingLivePayload | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -188,6 +199,7 @@ export function SkiJumpingView({
         if (livePreset) {
           if (codexRef.current !== livePreset.codex) {
             setCodex(livePreset.codex);
+            setSelectedRound(null);
             setHillOverrideId("auto");
             if (codexRef.current !== null || eventsLoadedRef.current) {
               if (audioAlertsRef.current) playAlertTone("favorite");
@@ -203,6 +215,7 @@ export function SkiJumpingView({
         } else if (codexRef.current !== null) {
           // Kein Bewerb mehr live im Auto-Modus → zurück in sauberen Standby (kein Archiv!)
           setCodex(null);
+          setSelectedRound(null);
           setRawData(null);
         }
       }
@@ -241,7 +254,7 @@ export function SkiJumpingView({
     setIsFetching(true);
     setError(null);
     try {
-      const payload = await getSkiJumpingLive(codex);
+      const payload = await getSkiJumpingLive(codex, selectedRound);
       setRawData(payload);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -249,7 +262,7 @@ export function SkiJumpingView({
       setLoading(false);
       setIsFetching(false);
     }
-  }, [codex]);
+  }, [codex, selectedRound]);
 
   useEffect(() => {
     if (!codex) {
@@ -330,7 +343,12 @@ export function SkiJumpingView({
     displayedData: data,
     pendingSnapshots,
     isHoldingForDelay,
-  } = useTvDelayBuffer(effectiveRawData, tvDelaySec, liveMode === "live", `sj-${codex ?? "standby"}`);
+  } = useTvDelayBuffer(
+    effectiveRawData,
+    tvDelaySec,
+    liveMode === "live" && !selectedRound,
+    `sj-${codex ?? "standby"}-${selectedRound ?? "cur"}`,
+  );
 
   const favoriteQueue = useMemo(() => {
     if (!data) return [];
@@ -392,6 +410,12 @@ export function SkiJumpingView({
     if (!filterOnlyFavNations || favNations.length === 0) return list;
     return list.filter((r) => favNations.includes(r.nation));
   }, [data?.standings, filterOnlyFavNations, favNations]);
+
+  const displayedStartlist = useMemo(() => {
+    const list = data?.startlist ?? [];
+    if (!filterOnlyFavNations || favNations.length === 0) return list;
+    return list.filter((r) => favNations.includes(r.nation));
+  }, [data?.startlist, filterOnlyFavNations, favNations]);
 
   const activeHill = useMemo(() => {
     if (hillOverrideId !== "auto") {
@@ -530,12 +554,14 @@ export function SkiJumpingView({
   const selectManualCodex = (nextCodex: string) => {
     setIsManualSelection(true);
     setCodex(nextCodex);
+    setSelectedRound(null);
     setHillOverrideId("auto");
     setEventSheetOpen(false);
   };
 
   const switchToAutoLive = () => {
     setIsManualSelection(false);
+    setSelectedRound(null);
     setHillOverrideId("auto");
     setEventSheetOpen(false);
     if (activeLivePreset) {
@@ -979,90 +1005,60 @@ export function SkiJumpingView({
             </div>
           )}
         </div>
-      ) : !eventsLoaded ? (
-        <div className="panel muted-text">Prüfe laufende FIS-Live-Bewerbe…</div>
-      ) : !codex ? (
-        <div
-          className="panel"
-          style={{
-            padding: "1.6rem 1.25rem",
-            display: "flex",
-            flexDirection: "column",
-            gap: "1rem",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
-            <span className="status-badge standby">
-              <span className="pulse-dot" /> Auto-Live · Standby
-            </span>
-            <span className="num muted-text" style={{ fontSize: "0.74rem" }}>
-              Prüft automatisch alle 20 s · Stand {formatTimeDe(lastEventsCheckAt)}
-            </span>
+      ) : activeTab === "tipps" ? (
+        <TippspielPanel
+          sportContext="ski-jumping"
+          skiPresets={eventsMeta?.presets}
+          menStandings={eventsMeta?.overallWc.men}
+          womenStandings={eventsMeta?.overallWc.women}
+        />
+      ) : activeTab === "tactics" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+            {[
+              { id: "race", label: "Wettkampf-Taktik" },
+              { id: "h2h", label: "Karriere Head-to-Head" },
+              { id: "hills", label: "Schanzen-Datenbank" },
+            ].map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                className={`btn ${tacticsSubTab === sub.id ? "primary" : ""}`}
+                onClick={() => setTacticsSubTab(sub.id as "race" | "h2h" | "hills")}
+              >
+                {sub.label}
+              </button>
+            ))}
           </div>
 
-          <div>
-            <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.45rem", fontWeight: 800, margin: 0 }}>
-              Aktuell läuft kein Skisprung-Bewerb
-            </h2>
-            <p className="muted-text" style={{ fontSize: "0.84rem", margin: "0.35rem 0 0" }}>
-              Sobald ein Bewerb startet, schaltet die Ansicht automatisch auf Live um – ohne manuelles Auswählen.
-            </p>
-          </div>
-
-          {upcomingPresets.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-              <div className="kpi-label">Nächste geplante Bewerbe</div>
-              {upcomingPresets.map((up) => (
-                <div
-                  key={up.codex}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "0.75rem",
-                    padding: "0.65rem 0.85rem",
-                    borderRadius: "9px",
-                    background: "var(--bg-elev)",
-                    border: "1px solid var(--border)",
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>{up.label}</div>
-                    <div className="muted-text num" style={{ fontSize: "0.74rem", marginTop: "2px" }}>
-                      {formatStartLabelDe(up.startUtc ?? null, up.date, nowMs)} · K{up.kPoint} / HS{up.hillSize}
-                    </div>
-                  </div>
-                  <span className="pill blue num" style={{ flexShrink: 0 }}>
-                    {formatCountdown(up.startUtc ?? null, nowMs)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.15rem" }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setEventSheetOpen(true)}
-            >
-              Archiv / Bewerb manuell öffnen
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => onChangeTab("gwc")}
-            >
-              <IconTrophy size={14} /> Gesamtweltcup
-            </button>
-          </div>
-        </div>
-      ) : loading && !data ? (
-        <div className="panel muted-text">Lade FIS-Live-Daten…</div>
-      ) : data ? (
-        <>
-          {/* TAB 2: TAKTIK & VERGLEICH */}
-          {activeTab === "tactics" && (
+          {tacticsSubTab === "h2h" ? (
+            <CareerHeadToHeadPanel
+              menStandings={eventsMeta?.overallWc.men ?? []}
+              womenStandings={eventsMeta?.overallWc.women ?? []}
+              onOpenCareer={(a) => setSelectedAthlete(a)}
+            />
+          ) : tacticsSubTab === "hills" ? (
+            <HillsDatabasePanel
+              activeHillId={activeHill.id}
+              onPreviewHill={(hill) => {
+                setHillOverrideId(hill.id);
+                if (!codex && eventsMeta?.presets.length) {
+                  const match =
+                    eventsMeta.presets.find((p) =>
+                      p.place.toLowerCase().includes(hill.place.toLowerCase()),
+                    ) ??
+                    eventsMeta.presets.find((p) => p.status === "finished") ??
+                    eventsMeta.presets[0];
+                  if (match) {
+                    setIsManualSelection(true);
+                    setCodex(match.codex);
+                    setSelectedRound(null);
+                  }
+                }
+                onChangeTab("live");
+              }}
+            />
+          ) : data ? (
             <SkiJumpingTacticsPanel
               hill={activeHill}
               rows={data.standings}
@@ -1075,13 +1071,198 @@ export function SkiJumpingView({
               onSelectCompareA={setCompareBibA}
               onSelectCompareB={setCompareBibB}
             />
+          ) : (
+            <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
+              <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>
+                Wettkampf-Taktik benötigt ein geöffnetes Springen
+              </div>
+              <div className="muted-text" style={{ fontSize: "0.8rem" }}>
+                Im Standby kannst du direkt den Karriere-Vergleich (Head-to-Head) oder die Schanzen-Datenbank nutzen – oder ein Archiv-Springen laden.
+              </div>
+              <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                <button type="button" className="btn primary" onClick={() => setTacticsSubTab("h2h")}>
+                  Karriere Head-to-Head öffnen
+                </button>
+                <button type="button" className="btn" onClick={() => setTacticsSubTab("hills")}>
+                  Schanzen-Datenbank
+                </button>
+                <button type="button" className="btn" onClick={() => setEventSheetOpen(true)}>
+                  Archiv-Bewerb laden
+                </button>
+              </div>
+            </div>
           )}
+        </div>
+      ) : activeTab === "ko" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+            {[
+              { id: "calendar", label: "Saison-Kalender" },
+              { id: "ko", label: "Tournee K.O." },
+              { id: "medals", label: "WM & Olympia" },
+              { id: "news", label: "News & Berichte" },
+            ].map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                className={`btn ${calendarSubTab === sub.id ? "primary" : ""}`}
+                onClick={() => setCalendarSubTab(sub.id as "calendar" | "ko" | "medals" | "news")}
+              >
+                {sub.label}
+              </button>
+            ))}
+          </div>
 
-          {/* TAB 3: K.O. & TOURNEE */}
-          {activeTab === "ko" && (
+          {calendarSubTab === "calendar" ? (
+            <SeasonCalendarPanel
+              schedule={eventsMeta?.schedule ?? []}
+              onOpenCodex={(c) => {
+                selectManualCodex(c);
+                onChangeTab("live");
+              }}
+            />
+          ) : calendarSubTab === "medals" ? (
+            <MedalsArchivePanel onOpenCareer={(a) => setSelectedAthlete(a)} />
+          ) : calendarSubTab === "news" ? (
+            <SkiNewsPanel />
+          ) : data ? (
             <FourHillsKoPanel hill={activeHill} rows={data.standings} getMarker={getMarker} />
+          ) : (
+            <div className="panel" style={{ display: "flex", flexDirection: "column", gap: "0.7rem" }}>
+              <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>
+                K.O.-Duelle benötigen ein geöffnetes Springen
+              </div>
+              <div className="muted-text" style={{ fontSize: "0.8rem" }}>
+                Wähle ein Tournee-Springen aus dem Saison-Kalender oder Archiv, um alle 25 K.O.-Paarungen &amp; Lucky Loser zu sehen.
+              </div>
+              <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap" }}>
+                <button type="button" className="btn primary" onClick={() => setCalendarSubTab("calendar")}>
+                  Zum Saison-Kalender
+                </button>
+                <button type="button" className="btn" onClick={() => setEventSheetOpen(true)}>
+                  Archiv-Bewerb laden
+                </button>
+              </div>
+            </div>
           )}
+        </div>
+      ) : !eventsLoaded ? (
+        <div className="panel muted-text">Prüfe laufende FIS-Live-Bewerbe…</div>
+      ) : !codex ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+          <FavoritesHomePanel
+            markers={markers}
+            menStandings={eventsMeta?.overallWc.men ?? []}
+            womenStandings={eventsMeta?.overallWc.women ?? []}
+            onOpenCareer={(a) => setSelectedAthlete(a)}
+          />
+          <div
+            className="panel"
+            style={{
+              padding: "1.6rem 1.25rem",
+              display: "flex",
+              flexDirection: "column",
+              gap: "1rem",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+              <span className="status-badge standby">
+                <span className="pulse-dot" /> Auto-Live · Standby
+              </span>
+              <span className="num muted-text" style={{ fontSize: "0.74rem" }}>
+                Prüft automatisch alle 20 s · Stand {formatTimeDe(lastEventsCheckAt)}
+              </span>
+            </div>
 
+            <div>
+              <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.45rem", fontWeight: 800, margin: 0 }}>
+                Aktuell läuft kein Skisprung-Bewerb
+              </h2>
+              <p className="muted-text" style={{ fontSize: "0.84rem", margin: "0.35rem 0 0" }}>
+                Sobald ein Bewerb startet, schaltet die Ansicht automatisch auf Live um – ohne manuelles Auswählen.
+              </p>
+            </div>
+
+            {upcomingPresets.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                <div className="kpi-label">Nächste geplante Bewerbe</div>
+                {upcomingPresets.map((up) => (
+                  <div
+                    key={up.codex}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "0.75rem",
+                      padding: "0.65rem 0.85rem",
+                      borderRadius: "9px",
+                      background: "var(--bg-elev)",
+                      border: "1px solid var(--border)",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: "0.88rem" }}>{up.label}</div>
+                      <div className="muted-text num" style={{ fontSize: "0.74rem", marginTop: "2px" }}>
+                        {formatStartLabelDe(up.startUtc ?? null, up.date, nowMs)} · K{up.kPoint} / HS{up.hillSize}
+                      </div>
+                    </div>
+                    <span className="pill blue num" style={{ flexShrink: 0 }}>
+                      {formatCountdown(up.startUtc ?? null, nowMs)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.15rem" }}>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => onChangeTab("tipps")}
+              >
+                Tippspiel öffnen
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setCalendarSubTab("calendar");
+                  onChangeTab("ko");
+                }}
+              >
+                Saison-Kalender
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setCalendarSubTab("news");
+                  onChangeTab("ko");
+                }}
+              >
+                News
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onChangeTab("gwc")}
+              >
+                <IconTrophy size={14} /> Weltcup
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setEventSheetOpen(true)}
+              >
+                Archiv / Bewerb öffnen
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : loading && !data ? (
+        <div className="panel muted-text">Lade FIS-Live-Daten…</div>
+      ) : data ? (
+        <>
           {/* TAB 1: LIVE BROADCAST SPLIT COCKPIT (Hill + Lower-Third LEFT | Expandable Tower RIGHT) */}
           {activeTab === "live" && (
             <div className="split-sj-cockpit">
@@ -1252,17 +1433,64 @@ export function SkiJumpingView({
                     </div>
                   </div>
                 )}
+                {/* Meine Favoriten (Formkurve & WC-Stand) */}
+                <FavoritesHomePanel
+                  markers={markers}
+                  menStandings={eventsMeta?.overallWc.men ?? []}
+                  womenStandings={eventsMeta?.overallWc.women ?? []}
+                  onOpenCareer={(a) => setSelectedAthlete(a)}
+                />
               </div>
 
-              {/* RECHTER TOWER: Mobile-Native Broadcast Leaderboard Cards */}
+              {/* RECHTER TOWER: Runden-Umschalter + Rangliste / Startliste + DSQ-Grund */}
               <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", minWidth: 0 }}>
+                {/* Runden-Umschalter (Training / Probe / Quali / DG 1 / Finale) */}
+                {(data.availableRounds?.length ?? 0) > 1 && (
+                  <div style={{ display: "flex", gap: "0.3rem", overflowX: "auto", paddingBottom: "2px" }}>
+                    <button
+                      type="button"
+                      className={`btn ${selectedRound === null ? "primary" : ""}`}
+                      style={{ padding: "0.24rem 0.52rem", fontSize: "0.71rem", flexShrink: 0 }}
+                      onClick={() => setSelectedRound(null)}
+                    >
+                      Aktuell
+                    </button>
+                    {data.availableRounds!.map((rd) => {
+                      const isSelected = selectedRound === rd.id;
+                      return (
+                        <button
+                          key={rd.id}
+                          type="button"
+                          className={`btn ${isSelected ? "primary" : ""}`}
+                          style={{ padding: "0.24rem 0.52rem", fontSize: "0.71rem", flexShrink: 0 }}
+                          onClick={() => setSelectedRound(rd.id)}
+                        >
+                          {rd.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.45rem", flexWrap: "wrap" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
-                    <h3 className="panel-title">
-                      Rangliste
-                      <span className="pill muted num">{displayedStandings.length}</span>
-                    </h3>
-                    {top30Cut.active && (
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.38rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className={`btn ${towerMode === "standings" ? "primary" : ""}`}
+                      style={{ padding: "0.25rem 0.55rem", fontSize: "0.74rem" }}
+                      onClick={() => setTowerMode("standings")}
+                    >
+                      Rangliste <span className="num" style={{ opacity: 0.8 }}>{displayedStandings.length}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${towerMode === "startlist" ? "primary" : ""}`}
+                      style={{ padding: "0.25rem 0.55rem", fontSize: "0.74rem" }}
+                      onClick={() => setTowerMode("startlist")}
+                    >
+                      Startliste <span className="num" style={{ opacity: 0.8 }}>{displayedStartlist.length}</span>
+                    </button>
+                    {towerMode === "standings" && top30Cut.active && (
                       <span className="pill green">
                         Top-30 Cut{top30Cut.cutPoints !== null ? ` · ${top30Cut.cutPoints.toFixed(1)}` : ""}
                       </span>
@@ -1294,6 +1522,98 @@ export function SkiJumpingView({
                   </div>
                 </div>
 
+                {towerMode === "startlist" ? (
+                  <div className="lb-list">
+                    {displayedStartlist.map((entry) => {
+                      const mk = getMarker(entry.name);
+                      const accent =
+                        entry.status === "dsq"
+                          ? "#ff3b30"
+                          : entry.status === "current"
+                            ? "#00d27a"
+                            : mk?.color ?? (mk?.isFavorite ? "#f5b82e" : "rgba(255,255,255,0.14)");
+                      const compId = competitorIdByName.get(normalizeAthleteKey(entry.name)) ?? null;
+                      return (
+                        <div
+                          key={`sl-${entry.bib}-${entry.name}`}
+                          className="lb-item"
+                          style={{
+                            background:
+                              entry.status === "current"
+                                ? "rgba(0, 210, 122, 0.08)"
+                                : entry.status === "dsq"
+                                  ? "rgba(255, 59, 48, 0.07)"
+                                  : undefined,
+                          }}
+                        >
+                          <div
+                            className="lb-row"
+                            style={{ cursor: compId ? "pointer" : "default" }}
+                            onClick={() => {
+                              if (compId) {
+                                setSelectedAthlete({
+                                  competitorId: compId,
+                                  name: entry.name,
+                                  nation: entry.nation,
+                                });
+                              }
+                            }}
+                          >
+                            <div className="lb-left">
+                              <span className="lb-rank num" style={{ fontSize: "0.92rem" }}>
+                                #{entry.bib}
+                              </span>
+                              <span className="lb-color-bar" style={{ background: accent }} />
+                              <div className="lb-identity">
+                                <div className="lb-name-line">
+                                  {mk?.isFavorite && <span style={{ color: "#f5b82e" }}>★</span>}
+                                  <span>{entry.name}</span>
+                                  {entry.status === "dsq" && <span className="pill red">DSQ</span>}
+                                  {entry.status === "dns" && <span className="pill yellow">DNS</span>}
+                                  {entry.status === "nps" && <span className="pill muted">NPS</span>}
+                                  {entry.status === "current" && <span className="pill green">Am Balken</span>}
+                                </div>
+                                <div className="lb-sub-line num">
+                                  <span>{entry.nation || "—"}</span>
+                                  {entry.statusReason && (
+                                    <span style={{ color: "#ff7a73" }}>· {entry.statusReason}</span>
+                                  )}
+                                  {entry.rank !== null && <span>· Platz {entry.rank}</span>}
+                                  {compId && <span style={{ color: "var(--sport-accent)" }}>· Karriere ›</span>}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="lb-right">
+                              {entry.status === "jumped" ? (
+                                <div>
+                                  <div className="lb-primary-val num">
+                                    {entry.distM !== null ? `${entry.distM.toFixed(1)}m` : "—"}
+                                  </div>
+                                  <div className="lb-secondary-val num">
+                                    {entry.totalPts !== null ? `${entry.totalPts.toFixed(1)} Pkt.` : "Gestartet"}
+                                  </div>
+                                </div>
+                              ) : entry.status === "upcoming" ? (
+                                <span className="pill blue">Ausstehend</span>
+                              ) : entry.status === "current" ? (
+                                <span className="pill green">Aktiv</span>
+                              ) : (
+                                <span className={`pill ${entry.status === "dsq" ? "red" : entry.status === "dns" ? "yellow" : "muted"}`}>
+                                  {entry.status.toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {displayedStartlist.length === 0 && (
+                      <div className="muted-text center" style={{ padding: "1.6rem 1rem", fontSize: "0.82rem" }}>
+                        Noch keine Startliste verfügbar.
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <div className="lb-list">
                   {displayedStandings.map((r) => {
                     const mk = getMarker(r.name);
@@ -1303,7 +1623,11 @@ export function SkiJumpingView({
                     const isFavNat = favNations.includes(r.nation);
                     const isA = r.bib === compareBibA;
                     const isB = r.bib === compareBibB;
-                    const accent = mk?.color ?? (mk?.isFavorite ? "#f5b82e" : isFavNat ? "#00d4ff" : "rgba(255,255,255,0.14)");
+                    const isDsq = r.status === "dsq";
+                    const isDns = r.status === "dns" || r.status === "nps";
+                    const accent = isDsq
+                      ? "#ff3b30"
+                      : mk?.color ?? (mk?.isFavorite ? "#f5b82e" : isFavNat ? "#00d4ff" : "rgba(255,255,255,0.14)");
                     const diffM = r.diff !== null ? r.diff / meterVal : null;
                     const tagVal = tagDrafts[r.name] ?? mk?.label ?? "";
 
@@ -1312,7 +1636,14 @@ export function SkiJumpingView({
                         key={`${r.bib}-${r.name}`}
                         className={`lb-item ${isCutRow ? "cut-line" : ""}`}
                         style={{
-                          background: mk?.color ? `${mk.color}12` : mk?.isFavorite ? "rgba(245,184,46,0.06)" : undefined,
+                          background: isDsq
+                            ? "rgba(255, 59, 48, 0.08)"
+                            : mk?.color
+                              ? `${mk.color}12`
+                              : mk?.isFavorite
+                                ? "rgba(245,184,46,0.06)"
+                                : undefined,
+                          opacity: isDns ? 0.65 : 1,
                         }}
                       >
                         <button
@@ -1321,15 +1652,21 @@ export function SkiJumpingView({
                           onClick={() => setExpandedBib(isOpen ? null : r.bib)}
                         >
                           <div className="lb-left">
-                            <span className={`lb-rank ${(r.rank ?? 99) <= 3 ? "top3" : ""}`}>
-                              {r.rank ?? "—"}
+                            <span
+                              className={`lb-rank ${(r.rank ?? 99) <= 3 ? "top3" : ""}`}
+                              style={{ color: isDsq ? "#ff7a73" : undefined }}
+                            >
+                              {isDsq ? "DSQ" : isDns ? r.status?.toUpperCase() : r.rank ?? "—"}
                             </span>
                             <span className="lb-color-bar" style={{ background: accent }} />
                             <div className="lb-identity">
                               <div className="lb-name-line">
                                 {mk?.isFavorite && <span style={{ color: "#f5b82e" }}>★</span>}
                                 <span>{r.name}</span>
-                                {isLockedQ && <span className="pill green" style={{ padding: "0 4px", fontSize: "0.58rem" }}>Q</span>}
+                                {isDsq && <span className="pill red" style={{ padding: "0 5px", fontSize: "0.58rem" }}>DSQ</span>}
+                                {r.status === "dns" && <span className="pill yellow" style={{ padding: "0 5px", fontSize: "0.58rem" }}>DNS</span>}
+                                {r.status === "nps" && <span className="pill muted" style={{ padding: "0 5px", fontSize: "0.58rem" }}>NPS</span>}
+                                {!isDsq && !isDns && isLockedQ && <span className="pill green" style={{ padding: "0 4px", fontSize: "0.58rem" }}>Q</span>}
                                 {mk?.label && (
                                   <span style={{ fontSize: "0.62rem", fontWeight: 700, padding: "1px 5px", borderRadius: 4, background: accent, color: "#06080d" }}>
                                     {mk.label}
@@ -1339,20 +1676,23 @@ export function SkiJumpingView({
                               <div className="lb-sub-line num">
                                 <span>{r.nation}</span>
                                 <span>· #{r.bib}</span>
-                                {r.windMs !== null && (
+                                {r.statusReason && (
+                                  <span style={{ color: "#ff7a73", fontWeight: 600 }}>· {r.statusReason}</span>
+                                )}
+                                {!r.statusReason && r.windMs !== null && (
                                   <span style={{ color: r.windMs > 0.1 ? "var(--green)" : r.windMs < -0.1 ? "#ff7a73" : undefined }}>
                                     · {fmtNum(r.windMs, 2, true)} m/s
                                   </span>
                                 )}
-                                {r.speedKmh !== null && <span>· {r.speedKmh.toFixed(1)} km/h</span>}
+                                {!r.statusReason && r.speedKmh !== null && <span>· {r.speedKmh.toFixed(1)} km/h</span>}
                               </div>
                             </div>
                           </div>
 
                           <div className="lb-right">
                             <div>
-                              <div className="lb-primary-val num">
-                                {r.r2Dist ?? r.r1Dist ? `${(r.r2Dist ?? r.r1Dist)!.toFixed(1)}m` : "—"}
+                              <div className="lb-primary-val num" style={{ color: isDsq ? "#ff7a73" : undefined }}>
+                                {isDsq ? "Disq." : r.r2Dist ?? r.r1Dist ? `${(r.r2Dist ?? r.r1Dist)!.toFixed(1)}m` : "—"}
                               </div>
                               <div className="lb-secondary-val num">
                                 <strong style={{ color: "var(--text-secondary)" }}>{fmtNum(r.totalPts, 1)}</strong>
@@ -1365,6 +1705,11 @@ export function SkiJumpingView({
                         {/* Aufklappbarer Detail- & Marker-Drawer (perfekt auf Handy & Desktop!) */}
                         {isOpen && (
                           <div className="lb-drawer">
+                            {r.statusReason && (
+                              <div className="err-banner" style={{ marginBottom: 0, padding: "0.42rem 0.65rem", fontSize: "0.75rem" }}>
+                                <strong>{r.status}:</strong> {r.statusReason}
+                              </div>
+                            )}
                             <div className="lb-drawer-grid">
                               <div className="lb-metric">
                                 <div className="kpi-label">DG 1</div>
@@ -1472,7 +1817,10 @@ export function SkiJumpingView({
                                   }}
                                   onClick={() => {
                                     setCompareBibA(r.bib);
-                                    if (compareBibB !== null) onChangeTab("tactics");
+                                    if (compareBibB !== null) {
+                                      setTacticsSubTab("race");
+                                      onChangeTab("tactics");
+                                    }
                                   }}
                                 >
                                   Vergleich A
@@ -1488,7 +1836,10 @@ export function SkiJumpingView({
                                   }}
                                   onClick={() => {
                                     setCompareBibB(r.bib);
-                                    if (compareBibA !== null) onChangeTab("tactics");
+                                    if (compareBibA !== null) {
+                                      setTacticsSubTab("race");
+                                      onChangeTab("tactics");
+                                    }
                                   }}
                                 >
                                   B
@@ -1509,6 +1860,7 @@ export function SkiJumpingView({
                     </div>
                   )}
                 </div>
+                )}
               </div>
             </div>
           )}

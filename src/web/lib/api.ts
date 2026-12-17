@@ -1,9 +1,16 @@
 import type {
   AthleteCareerProfile,
+  ChampionshipMedalsPayload,
   SkiCupStandingsSeasonPayload,
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
+  SkiNewsItem,
 } from "../../shared/ski-jumping";
+import type {
+  TippspielPick,
+  TippspielResult,
+  TippspielStatePayload,
+} from "../../shared/tippspiel";
 import type {
   F1SessionOverviewPayload,
   F1SessionSummary,
@@ -12,8 +19,8 @@ import type {
   F1TrackMapPayload,
 } from "../../shared/formula1";
 
-async function apiFetch<T>(path: string): Promise<T> {
-  const resp = await fetch(path);
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(path, init);
   const data = (await resp.json()) as T & { error?: string };
   if (!resp.ok) {
     throw new Error(data.error || `HTTP ${resp.status}`);
@@ -25,8 +32,12 @@ export function getSkiJumpingEvents(): Promise<SkiJumpingEventsPayload> {
   return apiFetch<SkiJumpingEventsPayload>("/api/v1/ski-jumping/events");
 }
 
-export function getSkiJumpingLive(codex: string): Promise<SkiJumpingLivePayload> {
-  return apiFetch<SkiJumpingLivePayload>(`/api/v1/ski-jumping/live/${encodeURIComponent(codex)}`);
+export function getSkiJumpingLive(
+  codex: string,
+  round?: string | null,
+): Promise<SkiJumpingLivePayload> {
+  const q = round ? `?round=${encodeURIComponent(round)}` : "";
+  return apiFetch<SkiJumpingLivePayload>(`/api/v1/ski-jumping/live/${encodeURIComponent(codex)}${q}`);
 }
 
 export function getSkiJumpingStandings(
@@ -40,6 +51,49 @@ export function getSkiJumpingAthleteCareer(competitorId: string): Promise<Athlet
   return apiFetch<AthleteCareerProfile>(
     `/api/v1/ski-jumping/athlete/${encodeURIComponent(competitorId)}`,
   );
+}
+
+export function getSkiJumpingNews(): Promise<{ items: SkiNewsItem[]; fetchedAt: string }> {
+  return apiFetch<{ items: SkiNewsItem[]; fetchedAt: string }>("/api/v1/ski-jumping/news");
+}
+
+export function getChampionshipMedals(): Promise<ChampionshipMedalsPayload> {
+  return apiFetch<ChampionshipMedalsPayload>("/api/v1/ski-jumping/medals");
+}
+
+export function getTippspielState(): Promise<TippspielStatePayload> {
+  return apiFetch<TippspielStatePayload>("/api/v1/tippspiel/state");
+}
+
+export function submitTippspielPick(
+  pick: Omit<TippspielPick, "updatedAt">,
+): Promise<TippspielStatePayload> {
+  return apiFetch<TippspielStatePayload>("/api/v1/tippspiel/pick", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pick),
+  });
+}
+
+export function deleteTippspielPick(
+  eventId: string,
+  playerName: string,
+): Promise<TippspielStatePayload> {
+  return apiFetch<TippspielStatePayload>("/api/v1/tippspiel/pick", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ eventId, playerName }),
+  });
+}
+
+export function submitTippspielResult(
+  result: Omit<TippspielResult, "updatedAt">,
+): Promise<TippspielStatePayload> {
+  return apiFetch<TippspielStatePayload>("/api/v1/tippspiel/result", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(result),
+  });
 }
 
 export function getF1Sessions(year: number): Promise<{ year: number; sessions: F1SessionSummary[] }> {

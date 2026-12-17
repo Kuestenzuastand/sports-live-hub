@@ -8,6 +8,7 @@ import {
   IconBellOff,
   IconClock,
   IconF1,
+  IconList,
   IconMap,
   IconMountain,
   IconRadio,
@@ -24,9 +25,10 @@ import { Formula1View, type F1Tab } from "./features/formula1/Formula1View";
 
 const SKI_NAV: Array<{ id: SkiTab; label: string; shortLabel: string; icon: typeof IconMountain }> = [
   { id: "live", label: "Schanze & Live", shortLabel: "Live", icon: IconMountain },
-  { id: "tactics", label: "Taktik & Vergleich", shortLabel: "Taktik", icon: IconSliders },
-  { id: "ko", label: "K.O. & Tournee", shortLabel: "Tournee", icon: IconZap },
-  { id: "gwc", label: "Gesamtweltcup", shortLabel: "Weltcup", icon: IconTrophy },
+  { id: "tactics", label: "Taktik, H2H & Schanzen", shortLabel: "Taktik", icon: IconSliders },
+  { id: "ko", label: "Kalender, WM & News", shortLabel: "Kalender", icon: IconList },
+  { id: "gwc", label: "Weltcup & Wertungen", shortLabel: "Weltcup", icon: IconTrophy },
+  { id: "tipps", label: "Freunde-Tippspiel", shortLabel: "Tipps", icon: IconZap },
 ];
 
 const F1_NAV: Array<{ id: F1Tab; label: string; shortLabel: string; icon: typeof IconMap }> = [
@@ -34,6 +36,7 @@ const F1_NAV: Array<{ id: F1Tab; label: string; shortLabel: string; icon: typeof
   { id: "telemetry", label: "Telemetrie & Zoom", shortLabel: "Telemetrie", icon: IconActivity },
   { id: "strategy", label: "Strategie & Gaps", shortLabel: "Strategie", icon: IconSliders },
   { id: "radio", label: "Boxenfunk", shortLabel: "Funk", icon: IconRadio },
+  { id: "tipps", label: "Freunde-Tippspiel", shortLabel: "Tipps", icon: IconZap },
 ];
 
 export function App() {

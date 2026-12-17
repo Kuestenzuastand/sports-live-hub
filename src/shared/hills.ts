@@ -437,6 +437,51 @@ export const SKI_JUMPING_HILLS: SkiJumpingHillProfile[] = [
   },
 ];
 
+export interface HillTechnicalSpecs {
+  meterValue: number;
+  min95HsMeters: number;
+  inrunLengthM: number;
+  takeoffAngleDeg: number;
+  gateFactorPtsPerM: number;
+  headwindFactor: number;
+  tailwindFactor: number;
+  typicalTakeoffSpeedKmh: number;
+  categoryLabel: string;
+}
+
+const KNOWN_HILL_SPECS: Record<string, Partial<HillTechnicalSpecs>> = {
+  innsbruck: { inrunLengthM: 91.3, takeoffAngleDeg: 10.75, gateFactorPtsPerM: 7.0, headwindFactor: 9.9, tailwindFactor: 14.85, typicalTakeoffSpeedKmh: 89.5 },
+  garmisch: { inrunLengthM: 103.5, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.56, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 91.0 },
+  oberstdorf: { inrunLengthM: 108.0, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.4, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 90.8 },
+  bischofshofen: { inrunLengthM: 118.5, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 4.86, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 93.2 },
+  planica: { inrunLengthM: 133.8, takeoffAngleDeg: 11.5, gateFactorPtsPerM: 8.64, headwindFactor: 14.4, tailwindFactor: 21.6, typicalTakeoffSpeedKmh: 102.5 },
+  vikersund: { inrunLengthM: 134.0, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 8.64, headwindFactor: 14.4, tailwindFactor: 21.6, typicalTakeoffSpeedKmh: 102.0 },
+  titisee: { inrunLengthM: 98.1, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.67, headwindFactor: 10.8, tailwindFactor: 13.07, typicalTakeoffSpeedKmh: 91.5 },
+  engelberg: { inrunLengthM: 103.5, takeoffAngleDeg: 10.5, gateFactorPtsPerM: 7.56, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 91.2 },
+  willingen: { inrunLengthM: 107.0, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.94, headwindFactor: 11.7, tailwindFactor: 17.55, typicalTakeoffSpeedKmh: 93.8 },
+  oslo: { inrunLengthM: 96.95, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.24, headwindFactor: 9.9, tailwindFactor: 14.85, typicalTakeoffSpeedKmh: 91.4 },
+  wisla: { inrunLengthM: 91.5, takeoffAngleDeg: 10.5, gateFactorPtsPerM: 7.24, headwindFactor: 9.9, tailwindFactor: 14.85, typicalTakeoffSpeedKmh: 89.8 },
+  zakopane: { inrunLengthM: 98.7, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.56, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 91.0 },
+};
+
+export function getHillTechnicalSpecs(hill: SkiJumpingHillProfile): HillTechnicalSpecs {
+  const isFlying = hill.isSkiFlying || hill.hillSize >= 200;
+  const isNormal = hill.hillSize <= 112;
+  const meterValue = isFlying ? 1.2 : isNormal ? 2.0 : 1.8;
+  const defaults: HillTechnicalSpecs = {
+    meterValue,
+    min95HsMeters: Math.ceil(hill.hillSize * 0.95 * 2) / 2,
+    inrunLengthM: isFlying ? 132.0 : isNormal ? 86.0 : 99.0,
+    takeoffAngleDeg: isFlying ? 11.2 : isNormal ? 10.5 : 11.0,
+    gateFactorPtsPerM: isFlying ? 8.64 : isNormal ? 6.5 : 7.45,
+    headwindFactor: isFlying ? 14.4 : isNormal ? 8.0 : 10.8,
+    tailwindFactor: isFlying ? 21.6 : isNormal ? 12.0 : 16.2,
+    typicalTakeoffSpeedKmh: isFlying ? 102.0 : isNormal ? 86.5 : 91.0,
+    categoryLabel: isFlying ? "Skiflugschanze" : isNormal ? "Normalschanze" : "Großschanze",
+  };
+  return { ...defaults, ...(KNOWN_HILL_SPECS[hill.id] ?? {}) };
+}
+
 export function matchHillProfile(
   placeText: string,
   fallbackHs?: number,

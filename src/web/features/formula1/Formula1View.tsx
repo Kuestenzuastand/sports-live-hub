@@ -24,8 +24,9 @@ import { TeamRadioPanel } from "./TeamRadioPanel";
 import { TelemetryCompare } from "./TelemetryCompare";
 import { TimingTower } from "./TimingTower";
 import { TrackMap } from "./TrackMap";
+import { TippspielPanel } from "../tippspiel/TippspielPanel";
 
-export type F1Tab = "timing" | "telemetry" | "strategy" | "radio";
+export type F1Tab = "timing" | "telemetry" | "strategy" | "radio" | "tipps";
 
 interface Props {
   activeTab: F1Tab;
@@ -431,7 +432,9 @@ export function Formula1View({
         </div>
       )}
 
-      {!sessionsLoaded ? (
+      {activeTab === "tipps" ? (
+        <TippspielPanel sportContext="formula1" />
+      ) : !sessionsLoaded ? (
         <div className="panel muted-text">Prüfe laufende Formel-1-Sessions…</div>
       ) : sessionKey === null ? (
         <div
@@ -461,13 +464,20 @@ export function Formula1View({
               Sobald Training, Qualifying, Sprint oder Rennen startet, öffnet sich das Live-Cockpit automatisch.
             </p>
           </div>
-          <div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
             <button
               type="button"
               className="btn"
               onClick={() => setSessionSheetOpen(true)}
             >
               Archiv-Session manuell öffnen
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => onChangeTab("tipps")}
+            >
+              Zum Freunde-Tippspiel
             </button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import type {
   AthleteCareerProfile,
   AthleteCareerResult,
+  ChampionshipMedalsPayload,
   CurrentJumperState,
   HillWeatherSnapshot,
   JudgeScoreItem,
@@ -11,9 +12,12 @@ import type {
   SkiJumpingEventsPayload,
   SkiJumpingLivePayload,
   SkiJumpingPresetEvent,
+  SkiJumpingRoundOption,
   SkiJumpingScheduleItem,
   SkiJumpingStandingRow,
+  SkiNewsItem,
   StartLightStatus,
+  StartlistEntry,
   WindHistoryPoint,
   WindSensorReading,
 } from "../../shared/ski-jumping";
@@ -460,6 +464,27 @@ export function parseResultsPdaHtml(html: string): SkiJumpingStandingRow[] {
 
     const hasRound1Block = Boolean(r1Block);
 
+    const rawBodyText = stripTags(body);
+    let rowStatus: "ok" | "dsq" | "dns" | "nps" = "ok";
+    let statusReason: string | null = null;
+    const reasonDivMatch = body.match(
+      /<div[^>]*class="[^"]*(?:col_reason|col_dsq|col_remark|col_info|col_comment)[^"]*"[^>]*>([\s\S]*?)<\/div>/i,
+    );
+    const explicitReason = reasonDivMatch ? stripTags(reasonDivMatch[1]) : "";
+    if (/\b(DSQ|DQ)\b/i.test(rawBodyText)) {
+      rowStatus = "dsq";
+      const sceMatch = rawBodyText.match(
+        /\b((?:SCE|ICR)\s*\d[\w\s().,/-]{0,36}|(?:suit|ski|binding|boot|weight|equipment|anzug)[\w\s().,/-]{0,30})/i,
+      );
+      statusReason = explicitReason || sceMatch?.[1]?.trim() || "Disqualifiziert";
+    } else if (/\bDNS\b/i.test(rawBodyText)) {
+      rowStatus = "dns";
+      statusReason = explicitReason || "Nicht gestartet";
+    } else if (/\bNPS\b/i.test(rawBodyText)) {
+      rowStatus = "nps";
+      statusReason = explicitReason || "Keine Startberechtigung";
+    }
+
     rows.push({
       rank: parseNumber(rankMatch ? stripTags(rankMatch[1]) : null),
       prevRank: parseNumber(prevRankMatch ? stripTags(prevRankMatch[1]) : null),
@@ -480,6 +505,8 @@ export function parseResultsPdaHtml(html: string): SkiJumpingStandingRow[] {
       distPts,
       totalPts: parseNumber(totalMatch ? stripTags(totalMatch[1]) : null),
       diff: parseNumber(diffMatch ? stripTags(diffMatch[1]) : null),
+      status: rowStatus,
+      statusReason,
     });
   }
 
@@ -654,6 +681,14 @@ interface BerkutschiJumperResult {
   total?: number | null;
   speed?: string | number | null;
   final_rank?: number | null;
+  dns?: boolean;
+  dq?: boolean;
+  nps?: boolean;
+  dq_reason?: string | null;
+  comment?: string | null;
+  gatesnumber?: string | number | null;
+  gatecomp?: number | null;
+  wind?: { wind?: number | null; compensation?: number | null } | null;
 }
 
 interface BerkutschiTeamRow {
@@ -900,6 +935,25 @@ async function fetchBerkutschiJson<T>(path: string): Promise<T | null> {
   }
 }
 
+function resolveBkStatus(j: BerkutschiJumperResult): {
+  status: "ok" | "dsq" | "dns" | "nps";
+  statusReason: string | null;
+} {
+  if (j.dq) {
+    return {
+      status: "dsq",
+      statusReason: (j.dq_reason || j.comment || "Disqualifiziert (FIS-Kontrolle)").trim(),
+    };
+  }
+  if (j.dns) {
+    return { status: "dns", statusReason: "Nicht gestartet (DNS)" };
+  }
+  if (j.nps) {
+    return { status: "nps", statusReason: "Keine Startberechtigung (NPS)" };
+  }
+  return { status: "ok", statusReason: null };
+}
+
 function buildRowsFromBerkutschi(
   rawResults: Array<BerkutschiJumperResult | BerkutschiTeamRow>,
 ): SkiJumpingStandingRow[] {
@@ -915,6 +969,7 @@ function buildRowsFromBerkutschi(
         const bib = parseBibNumber(j.bib) ?? flat.length + 1;
         const name = formatCommaName(String(j.name ?? ""));
         if (!name) continue;
+        const st = resolveBkStatus(j);
         flat.push({
           rank: null,
           prevRank: null,
@@ -927,23 +982,24 @@ function buildRowsFromBerkutschi(
           r2Dist: parseNumber(j.length2),
           r2Pts: parseNumber(j.points2),
           speedKmh: parseNumber(j.speed),
-          windMs: null,
-          windComp: null,
-          gate: null,
-          gateComp: null,
+          windMs: parseNumber(j.wind?.wind),
+          windComp: parseNumber(j.wind?.compensation),
+          gate: parseNumber(j.gatesnumber),
+          gateComp: parseNumber(j.gatecomp),
           judgePts: null,
           distPts: null,
           totalPts: parseNumber(j.total),
           diff: null,
+          status: st.status,
+          statusReason: st.statusReason,
         });
       }
     }
-    // Nach Einzelpunkten sortieren, damit auch bei Team-Events eine aussagekräftige Einzel-Rangliste + Team-Wertung entsteht!
     flat.sort((a, b) => (b.totalPts ?? -1) - (a.totalPts ?? -1));
     const leaderPts = flat[0]?.totalPts ?? null;
     return flat.map((row, idx) => ({
       ...row,
-      rank: row.totalPts !== null ? idx + 1 : null,
+      rank: row.status === "ok" && row.totalPts !== null ? idx + 1 : null,
       diff:
         leaderPts !== null && row.totalPts !== null
           ? Number((row.totalPts - leaderPts).toFixed(1))
@@ -957,8 +1013,9 @@ function buildRowsFromBerkutschi(
     const bib = parseBibNumber(r.bib);
     const name = formatCommaName(String(r.name ?? ""));
     if (!name || bib === null) continue;
+    const st = resolveBkStatus(r);
     ind.push({
-      rank: parseNumber(r.final_rank),
+      rank: st.status === "ok" ? parseNumber(r.final_rank) : null,
       prevRank: null,
       bib,
       name,
@@ -969,14 +1026,16 @@ function buildRowsFromBerkutschi(
       r2Dist: parseNumber(r.length2),
       r2Pts: parseNumber(r.points2),
       speedKmh: parseNumber(r.speed),
-      windMs: null,
-      windComp: null,
-      gate: null,
-      gateComp: null,
+      windMs: parseNumber(r.wind?.wind),
+      windComp: parseNumber(r.wind?.compensation),
+      gate: parseNumber(r.gatesnumber),
+      gateComp: parseNumber(r.gatecomp),
       judgePts: null,
       distPts: null,
       totalPts: parseNumber(r.total),
       diff: null,
+      status: st.status,
+      statusReason: st.statusReason,
     });
   }
   const leaderPts = ind[0]?.totalPts ?? null;
@@ -1737,12 +1796,30 @@ export async function fetchFisAthleteCareer(
   return profile;
 }
 
-export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingLivePayload> {
+function roundStateLabel(code: string): string {
+  const c = code.toLowerCase();
+  if (c === "t1") return "Training 1";
+  if (c === "t2") return "Training 2";
+  if (c === "t3") return "Training 3";
+  if (c === "t4") return "Training 4";
+  if (c === "tr") return "Probedurchgang";
+  if (c === "qu") return "Qualifikation";
+  if (c === "r1") return "1. Durchgang";
+  if (c === "r2") return "Finale (DG 2)";
+  return code.toUpperCase();
+}
+
+export async function fetchSkiJumpingLive(
+  codexRaw: string,
+  requestedRound?: string | null,
+): Promise<SkiJumpingLivePayload> {
   const codex = codexRaw.replace(/[^\d]/g, "").padStart(4, "0");
   const codexNumStr = String(Number(codex)); // Berkutschi nutzt Codex ohne führende Nullen (z.B. "321", "19")
   const basePath = `/jp-${codex}`;
+  const cleanRound =
+    requestedRound && /^[a-z0-9]{1,6}$/i.test(requestedRound) ? requestedRound.toLowerCase() : null;
 
-  // Parallel FIS Live + Berkutschi Live JSON laden (beide sehr leicht & schnell!)
+  // Parallel FIS Live + Berkutschi Live JSON (+ optional gezielter Runden-Abruf) laden
   const [
     liveXmlRes,
     eventPlace,
@@ -1753,6 +1830,7 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     startlistHtml,
     msgHtml,
     bkEvent,
+    bkRoundResults,
   ] = await Promise.all([
     fetchFisResource(`${basePath}/live.xml`),
     fetchFisText(`${basePath}/event-place.htm`),
@@ -1763,6 +1841,11 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     fetchFisText(`${basePath}/startlist-pda.htm`),
     fetchFisText(`${basePath}/msg-pda.htm`),
     fetchBerkutschiJson<BerkutschiEventPayload>(`/events/${codexNumStr}.json`),
+    cleanRound
+      ? fetchBerkutschiJson<Array<BerkutschiJumperResult | BerkutschiTeamRow>>(
+          `/events/${codexNumStr}/results.json?round=${cleanRound}`,
+        )
+      : Promise.resolve(null),
   ]);
 
   const { version, isLiveActive: xmlLive } = parseLiveXmlVersion(
@@ -1774,9 +1857,20 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
   const startlistFis = parseStartlistPdaHtml(startlistHtml);
   let currentJumper = parseFollowPdaHtml(followHtml);
 
-  // Bei Team-Events (oder wenn FIS results leer sind): Einzel-Telemetrie aus Berkutschi holen
-  // und während DG 2 sauber mit DG 1 zusammenführen, damit alle Teams/Springer sichtbar bleiben!
-  if (isTeamFis || standings.length === 0) {
+  const availableRounds: SkiJumpingRoundOption[] = (bkEvent?.data?.available_states ?? []).map(
+    (code) => ({
+      id: code.toLowerCase(),
+      label: roundStateLabel(code),
+    }),
+  );
+
+  // Wenn explizit eine Runde (z. B. Training, Probe, DG 1) gewählt wurde, diese aus Berkutschi laden!
+  if (cleanRound && bkRoundResults && bkRoundResults.length > 0) {
+    const parsedRound = buildRowsFromBerkutschi(bkRoundResults);
+    if (parsedRound.length > 0) {
+      standings = parsedRound;
+    }
+  } else if (isTeamFis || standings.length === 0) {
     const bkLiveRows = bkEvent?.data?.results ?? [];
     let mergedBkRows = [...bkLiveRows];
     const hasR1Fallback = Boolean(bkEvent?.data?.available_states?.includes("r1"));
@@ -1799,6 +1893,22 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     const parsedBk = buildRowsFromBerkutschi(mergedBkRows);
     if (parsedBk.length > 0) {
       standings = parsedBk;
+    }
+  } else if (bkEvent?.data?.results && bkEvent.data.results.length > 0) {
+    // DSQ/DNS/NPS Status aus Berkutschi in FIS-Ergebnisse hineinmergen, falls FIS sie nicht zeigt
+    const bkParsed = buildRowsFromBerkutschi(bkEvent.data.results);
+    const seenBibs = new Set(standings.map((s) => s.bib));
+    for (const row of bkParsed) {
+      if (row.status && row.status !== "ok") {
+        const existing = standings.find((s) => s.bib === row.bib);
+        if (existing) {
+          existing.status = row.status;
+          existing.statusReason = existing.statusReason ?? row.statusReason;
+        } else if (!seenBibs.has(row.bib)) {
+          standings.push(row);
+          seenBibs.add(row.bib);
+        }
+      }
     }
   }
 
@@ -1981,20 +2091,74 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
   );
   const weather = coords ? await fetchHillWeather(coords.lat, coords.lng) : null;
 
+  // Vollständige Startliste zusammenbauen (Gestartet, Am Balken, Ausstehend, DSQ, DNS, NPS)
+  const standingByBib = new Map<number, SkiJumpingStandingRow>();
+  for (const s of standings) {
+    standingByBib.set(s.bib, s);
+  }
+  const fullStartMap = new Map<number, StartlistEntry>();
+  for (const item of combinedStartlist) {
+    const stRow = standingByBib.get(item.bib);
+    let status: StartlistEntry["status"] = "upcoming";
+    if (stRow?.status === "dsq") status = "dsq";
+    else if (stRow?.status === "dns") status = "dns";
+    else if (stRow?.status === "nps") status = "nps";
+    else if (currentJumper?.bib === item.bib && isLiveActive) status = "current";
+    else if (jumpedBibs.has(item.bib)) status = "jumped";
+    fullStartMap.set(item.bib, {
+      bib: item.bib,
+      name: stRow?.name ?? item.name,
+      nation: stRow?.nation || item.nation,
+      status,
+      statusReason: stRow?.statusReason ?? null,
+      rank: stRow?.rank ?? null,
+      distM: stRow ? stRow.r2Dist ?? stRow.r1Dist : null,
+      totalPts: stRow?.totalPts ?? null,
+    });
+  }
+  for (const s of standings) {
+    if (!fullStartMap.has(s.bib)) {
+      fullStartMap.set(s.bib, {
+        bib: s.bib,
+        name: s.name,
+        nation: s.nation,
+        status:
+          s.status === "dsq"
+            ? "dsq"
+            : s.status === "dns"
+              ? "dns"
+              : s.status === "nps"
+                ? "nps"
+                : currentJumper?.bib === s.bib && isLiveActive
+                  ? "current"
+                  : "jumped",
+        statusReason: s.statusReason ?? null,
+        rank: s.rank,
+        distM: s.r2Dist ?? s.r1Dist,
+        totalPts: s.totalPts,
+      });
+    }
+  }
+  const startlist = [...fullStartMap.values()].sort((a, b) => a.bib - b.bib);
+
   return {
     codex,
     eventPlace: resolvedPlace,
     eventTitle: stripTags(eventTitle) || preset?.label || "FIS Ski Jumping",
-    roundHeader:
-      stripTags(roundHeader).replace(/^-\s*/, "") ||
-      (bkEvent?.data?.status === "r2" ? "Final Round" : isLiveActive ? "Live" : "Ergebnis"),
+    roundHeader: cleanRound
+      ? roundStateLabel(cleanRound)
+      : stripTags(roundHeader).replace(/^-\s*/, "") ||
+        (bkEvent?.data?.status === "r2" ? "Final Round" : isLiveActive ? "Live" : "Ergebnis"),
     hillSize,
     kPoint,
     liveVersion: version,
     isLiveActive,
+    availableRounds,
+    selectedRound: cleanRound ?? bkEvent?.data?.status?.toLowerCase() ?? null,
     tickerMessages: [...tickerSet],
     currentJumper,
     nextJumpers,
+    startlist,
     windAverageMs: latestWindMs,
     windCorridorMinMs: -1.5,
     windCorridorMaxMs: 2.0,
@@ -2004,4 +2168,140 @@ export async function fetchSkiJumpingLive(codexRaw: string): Promise<SkiJumpingL
     standings,
     fetchedAt: new Date().toISOString(),
   };
+}
+
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;|&apos;/g, "'")
+    .replace(/&#8211;/g, "–")
+    .replace(/&#8212;/g, "—")
+    .replace(/&#8220;|&#8221;|&#8222;/g, '"');
+}
+
+export function parseRssNewsXml(xml: string, source: string): SkiNewsItem[] {
+  const items: SkiNewsItem[] = [];
+  for (const m of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    const block = m[1];
+    const titleM = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const linkM = block.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
+    const descM = block.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
+    const dateM = block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i);
+
+    const title = titleM ? stripTags(decodeXmlEntities(titleM[1])).trim() : "";
+    const link = linkM ? stripTags(decodeXmlEntities(linkM[1])).trim() : "";
+    if (!title || !link) continue;
+
+    const summaryRaw = descM ? stripTags(decodeXmlEntities(descM[1])).trim() : "";
+    const summary = summaryRaw.length > 260 ? `${summaryRaw.slice(0, 257).trim()}…` : summaryRaw;
+    let publishedAt: string | null = null;
+    if (dateM) {
+      const ts = Date.parse(stripTags(dateM[1]).trim());
+      if (Number.isFinite(ts)) publishedAt = new Date(ts).toISOString();
+    }
+
+    items.push({
+      id: `${source}:${link}`,
+      title,
+      summary,
+      link,
+      publishedAt,
+      source,
+    });
+  }
+  return items;
+}
+
+const newsMemCache = { data: [] as SkiNewsItem[], expiresAt: 0 };
+
+export async function fetchSkiJumpingNews(): Promise<SkiNewsItem[]> {
+  const now = Date.now();
+  if (newsMemCache.expiresAt > now && newsMemCache.data.length > 0) {
+    return newsMemCache.data;
+  }
+
+  const feeds: Array<{ url: string; source: string }> = [
+    { url: "https://berkutschi.com/de/front/news.rss", source: "Berkutschi" },
+    { url: "https://www.skispringen.com/feed/", source: "skispringen.com" },
+  ];
+
+  const fetched = await Promise.all(
+    feeds.map(async (f) => {
+      try {
+        const resp = await fetch(f.url, {
+          headers: { "User-Agent": USER_AGENT, Accept: "application/rss+xml, application/xml, text/xml" },
+        });
+        if (!resp.ok) return [];
+        const xml = await resp.text();
+        return parseRssNewsXml(xml, f.source);
+      } catch {
+        return [];
+      }
+    }),
+  );
+
+  const merged = fetched.flat();
+  const seen = new Set<string>();
+  const unique = merged.filter((item) => {
+    const key = item.title.toLowerCase().slice(0, 50);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  unique.sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+  const top = unique.slice(0, 28);
+  if (top.length > 0) {
+    newsMemCache.data = top;
+    newsMemCache.expiresAt = now + 900_000;
+  }
+  return top;
+}
+
+const medalsMemCache: { data: ChampionshipMedalsPayload | null; expiresAt: number } = {
+  data: null,
+  expiresAt: 0,
+};
+
+export async function fetchChampionshipMedals(
+  calendarStatusUrl: string,
+): Promise<ChampionshipMedalsPayload> {
+  const now = Date.now();
+  if (medalsMemCache.data && medalsMemCache.expiresAt > now) {
+    return medalsMemCache.data;
+  }
+
+  const baseDir = calendarStatusUrl.replace(/\/[^/]*$/, "");
+  const ghPagesMatch = baseDir.match(/^https:\/\/([^.]+)\.github\.io\/([^/]+)/i);
+  const urls = [`${baseDir}/medals.json`];
+  if (ghPagesMatch) {
+    urls.push(
+      `https://raw.githubusercontent.com/${ghPagesMatch[1]}/${ghPagesMatch[2]}/main/docs/medals.json`,
+    );
+  }
+
+  for (const u of urls) {
+    try {
+      const resp = await fetch(u, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        cf: { cacheTtlByStatus: { "200-299": 1800, "400-599": 0 } },
+      } as RequestInit);
+      if (resp.ok) {
+        const payload = (await resp.json()) as ChampionshipMedalsPayload;
+        if (payload && Array.isArray(payload.events)) {
+          medalsMemCache.data = payload;
+          medalsMemCache.expiresAt = now + 1800_000;
+          return payload;
+        }
+      }
+    } catch {
+      // try next
+    }
+  }
+
+  return { events: [], nationTable: [], generatedAt: new Date().toISOString() };
 }

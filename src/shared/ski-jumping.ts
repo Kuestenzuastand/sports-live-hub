@@ -84,6 +84,24 @@ export interface SkiJumpingStandingRow {
   distPts: number | null;
   totalPts: number | null;
   diff: number | null;
+  status?: "ok" | "dsq" | "dns" | "nps";
+  statusReason?: string | null;
+}
+
+export interface StartlistEntry {
+  bib: number;
+  name: string;
+  nation: string;
+  status: "jumped" | "current" | "upcoming" | "dsq" | "dns" | "nps";
+  statusReason?: string | null;
+  rank: number | null;
+  distM: number | null;
+  totalPts: number | null;
+}
+
+export interface SkiJumpingRoundOption {
+  id: string;
+  label: string;
 }
 
 export interface SkiJumpingLivePayload {
@@ -95,9 +113,12 @@ export interface SkiJumpingLivePayload {
   kPoint: number;
   liveVersion: number | null;
   isLiveActive: boolean;
+  availableRounds?: SkiJumpingRoundOption[];
+  selectedRound?: string | null;
   tickerMessages: string[];
   currentJumper: CurrentJumperState | null;
   nextJumpers: NextJumperItem[];
+  startlist?: StartlistEntry[];
   windAverageMs: number | null;
   windCorridorMinMs: number;
   windCorridorMaxMs: number;
@@ -106,6 +127,44 @@ export interface SkiJumpingLivePayload {
   weather?: HillWeatherSnapshot | null;
   standings: SkiJumpingStandingRow[];
   fetchedAt: string;
+}
+
+export interface SkiNewsItem {
+  id: string;
+  title: string;
+  summary: string;
+  link: string;
+  publishedAt: string | null;
+  source: string;
+}
+
+export interface ChampionshipMedalPodium {
+  raceId: string;
+  date: string;
+  season: string;
+  categoryCode: "WSC" | "SFWC" | "OWG";
+  categoryLabel: string;
+  place: string;
+  country: string;
+  discipline: string;
+  fisUrl: string;
+  gold: Array<{ name: string; nation: string; competitorId: string }>;
+  silver: Array<{ name: string; nation: string; competitorId: string }>;
+  bronze: Array<{ name: string; nation: string; competitorId: string }>;
+}
+
+export interface ChampionshipNationMedalRow {
+  nation: string;
+  gold: number;
+  silver: number;
+  bronze: number;
+  total: number;
+}
+
+export interface ChampionshipMedalsPayload {
+  events: ChampionshipMedalPodium[];
+  nationTable: ChampionshipNationMedalRow[];
+  generatedAt: string;
 }
 
 export interface OverallWcEntry {

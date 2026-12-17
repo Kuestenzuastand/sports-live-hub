@@ -3,9 +3,11 @@ import type {
   AthleteCareerProfile,
   AthleteCareerResult,
   AthleteResultCategoryFilter,
+  SkiCupCode,
+  SkiCupStandingsSeasonPayload,
 } from "../../../shared/ski-jumping";
 import { AppSheet } from "../../components/AppSheet";
-import { getSkiJumpingAthleteCareer } from "../../lib/api";
+import { getSkiJumpingAthleteCareer, getSkiJumpingStandings } from "../../lib/api";
 
 interface Props {
   competitorId: string | null;
@@ -69,16 +71,27 @@ export function AthleteCareerModal({
   const [placeSearch, setPlaceSearch] = useState<string>("");
   const [visibleLimit, setVisibleLimit] = useState<number>(80);
   const [retryNonce, setRetryNonce] = useState<number>(0);
+  const [modalTab, setModalTab] = useState<"results" | "cups">("results");
+  const [cupHistory, setCupHistory] = useState<
+    Array<{
+      seasonCode: number;
+      seasonLabel: string;
+      ranks: Partial<Record<SkiCupCode, { rank: number; points: number }>>;
+    }>
+  >([]);
+  const [cupsLoading, setCupsLoading] = useState<boolean>(false);
 
   useEffect(() => {
     if (!competitorId) {
       setProfile(null);
       setError(null);
+      setCupHistory([]);
       return;
     }
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setModalTab("results");
     setCategory("ALL");
     setSeason("ALL");
     setOnlyIndividual(false);
@@ -88,7 +101,6 @@ export function AthleteCareerModal({
 
     getSkiJumpingAthleteCareer(competitorId)
       .catch(async (apiErr) => {
-        // Client-Fallback direkt über GitHub Pages CDN (CORS *), falls der Worker-Edge-Cache kurz klemmt
         const cdnResp = await fetch(
           `https://kuestenzuastand.github.io/fis-skispringen-kalender/athletes/${encodeURIComponent(competitorId)}.json`,
         );
@@ -111,6 +123,67 @@ export function AthleteCareerModal({
       cancelled = true;
     };
   }, [competitorId, retryNonce]);
+
+  // Wenn Nutzer auf "Cups & Verlauf" wechselt: Saison-Wertungen (2018-2027) für diesen Athleten auslesen
+  useEffect(() => {
+    if (modalTab !== "cups" || !competitorId || cupHistory.length > 0) return;
+    let cancelled = false;
+    setCupsLoading(true);
+    const now = new Date();
+    const curSeason = now.getMonth() + 1 >= 7 ? now.getFullYear() + 1 : now.getFullYear();
+    const seasons = Array.from({ length: 10 }, (_, i) => curSeason - i);
+
+    Promise.all(
+      seasons.map((s) =>
+        getSkiJumpingStandings(s)
+          .catch(async () => {
+            const r = await fetch(
+              `https://kuestenzuastand.github.io/fis-skispringen-kalender/standings/${s}.json`,
+            );
+            if (!r.ok) return null;
+            return (await r.json()) as SkiCupStandingsSeasonPayload;
+          })
+          .catch(() => null),
+      ),
+    )
+      .then((payloads) => {
+        if (cancelled) return;
+        const rows: Array<{
+          seasonCode: number;
+          seasonLabel: string;
+          ranks: Partial<Record<SkiCupCode, { rank: number; points: number }>>;
+        }> = [];
+        for (const p of payloads) {
+          if (!p?.cups) continue;
+          const ranks: Partial<Record<SkiCupCode, { rank: number; points: number }>> = {};
+          for (const gender of ["m", "l"] as const) {
+            const gCups = p.cups[gender] ?? {};
+            for (const cupCode of ["WC", "4H", "SF", "RAW", "GP", "COC"] as SkiCupCode[]) {
+              const hit = (gCups[cupCode] ?? []).find((e) => e.competitorId === competitorId);
+              if (hit) {
+                ranks[cupCode] = { rank: hit.rank, points: hit.points };
+              }
+            }
+          }
+          if (Object.keys(ranks).length > 0) {
+            rows.push({
+              seasonCode: p.seasonCode,
+              seasonLabel: p.seasonLabel,
+              ranks,
+            });
+          }
+        }
+        rows.sort((a, b) => b.seasonCode - a.seasonCode);
+        setCupHistory(rows);
+      })
+      .finally(() => {
+        if (!cancelled) setCupsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [modalTab, competitorId, cupHistory.length]);
 
   const categoryCounts = useMemo(() => {
     const all = profile?.results ?? [];
@@ -212,6 +285,116 @@ export function AthleteCareerModal({
             </a>
           </div>
 
+          {/* Tab-Switch: Ergebnisse vs. Cups & Saison-Verlauf */}
+          <div style={{ display: "flex", gap: "0.35rem" }}>
+            <button
+              type="button"
+              className={`btn ${modalTab === "results" ? "primary" : ""}`}
+              style={{ flex: 1, justifyContent: "center" }}
+              onClick={() => setModalTab("results")}
+            >
+              Ergebnisse ({profile.results.length})
+            </button>
+            <button
+              type="button"
+              className={`btn ${modalTab === "cups" ? "primary" : ""}`}
+              style={{ flex: 1, justifyContent: "center" }}
+              onClick={() => setModalTab("cups")}
+            >
+              Cups &amp; Verlauf
+            </button>
+          </div>
+
+          {modalTab === "cups" ? (
+            cupsLoading ? (
+              <div className="panel muted-text">Lade Cup-Historie der letzten 10 Saisons…</div>
+            ) : cupHistory.length === 0 ? (
+              <div className="panel muted-text">Keine Cup-Endplatzierungen in den letzten 10 Saisons gefunden.</div>
+            ) : (
+              <>
+                {/* SVG Weltcup-Verlaufskurve über die Jahre */}
+                {(() => {
+                  const wcPts = [...cupHistory]
+                    .filter((h) => h.ranks.WC)
+                    .reverse();
+                  if (wcPts.length < 2) return null;
+                  const maxRank = Math.max(30, ...wcPts.map((x) => x.ranks.WC!.rank));
+                  const w = 420;
+                  const h = 130;
+                  const padX = 28;
+                  const padY = 18;
+                  const pts = wcPts.map((item, idx) => {
+                    const x = padX + (idx / (wcPts.length - 1)) * (w - padX * 2);
+                    const rk = item.ranks.WC!.rank;
+                    const y = padY + ((rk - 1) / Math.max(1, maxRank - 1)) * (h - padY * 2 - 14);
+                    return { x, y, rk, label: item.seasonLabel.slice(-5) };
+                  });
+                  const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+                  return (
+                    <div className="kpi-box">
+                      <div className="kpi-label" style={{ marginBottom: "0.35rem" }}>
+                        Gesamtweltcup-Verlauf (Platzierung pro Saison)
+                      </div>
+                      <svg viewBox={`0 0 ${w} ${h}`} width="100%" style={{ display: "block", height: "auto" }}>
+                        <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="rgba(245,184,46,0.28)" strokeDasharray="3 3" />
+                        <text x={padX - 4} y={padY + 3} textAnchor="end" fill="#fbbf24" fontSize="8" fontFamily="monospace">1.</text>
+                        <polyline fill="none" stroke="#00d4ff" strokeWidth="2.4" points={poly} />
+                        {pts.map((p) => (
+                          <g key={p.label}>
+                            <circle cx={p.x} cy={p.y} r="4" fill={p.rk <= 3 ? "#fbbf24" : "#00d4ff"} stroke="#090c12" strokeWidth="1.4" />
+                            <text x={p.x} y={p.y - 7} textAnchor="middle" fill="#e2e8f0" fontSize="9" fontWeight="700" fontFamily="monospace">
+                              {p.rk}.
+                            </text>
+                            <text x={p.x} y={h - 4} textAnchor="middle" fill="#8fa3bf" fontSize="8" fontFamily="monospace">
+                              {p.label}
+                            </text>
+                          </g>
+                        ))}
+                      </svg>
+                    </div>
+                  );
+                })()}
+
+                {/* Saison-für-Saison Cup-Tabelle */}
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Saison</th>
+                        <th className="right">WC</th>
+                        <th className="right">Tournee</th>
+                        <th className="right">Skiflug</th>
+                        <th className="right">RAW</th>
+                        <th className="right">GP</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cupHistory.map((row) => (
+                        <tr key={row.seasonCode}>
+                          <td className="num" style={{ fontWeight: 700 }}>{row.seasonLabel}</td>
+                          {(["WC", "4H", "SF", "RAW", "GP"] as SkiCupCode[]).map((c) => {
+                            const entry = row.ranks[c];
+                            return (
+                              <td key={c} className="right num">
+                                {entry ? (
+                                  <span style={{ color: positionColor(entry.rank), fontWeight: entry.rank <= 3 ? 800 : 600 }}>
+                                    {entry.rank}. <span className="muted-text" style={{ fontSize: "0.68rem" }}>({entry.points})</span>
+                                  </span>
+                                ) : (
+                                  <span className="muted-text">—</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )
+          ) : (
+            <>
           {/* Dynamische Karriere-KPIs für den aktiven Filter */}
           <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: "0.35rem" }}>
             <div className="kpi-box" style={{ textAlign: "center", padding: "0.4rem 0.25rem" }}>
@@ -386,6 +569,8 @@ export function AthleteCareerModal({
             >
               Weitere anzeigen ({filteredResults.length - visibleLimit} übrig)
             </button>
+          )}
+            </>
           )}
         </>
       ) : null}
