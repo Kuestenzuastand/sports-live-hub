@@ -1798,14 +1798,15 @@ export async function fetchFisAthleteCareer(
 
 function roundStateLabel(code: string): string {
   const c = code.toLowerCase();
+  if (c === "t") return "Training";
   if (c === "t1") return "Training 1";
   if (c === "t2") return "Training 2";
   if (c === "t3") return "Training 3";
   if (c === "t4") return "Training 4";
-  if (c === "tr") return "Probedurchgang";
-  if (c === "qu") return "Qualifikation";
+  if (c === "tr" || c === "p") return "Probedurchgang";
+  if (c === "qu" || c === "q") return "Qualifikation";
   if (c === "r1") return "1. Durchgang";
-  if (c === "r2") return "Finale (DG 2)";
+  if (c === "r2" || c === "f") return "Finale (DG 2)";
   return code.toUpperCase();
 }
 
@@ -2033,24 +2034,35 @@ export async function fetchSkiJumpingLive(
       r1Points: null,
     }));
 
+  const isRound2 = cleanRound
+    ? cleanRound === "r2" || cleanRound === "f"
+    : /2|final/i.test(roundHeader) || bkEvent?.data?.status === "r2";
+
   const jumpedBibs = new Set(
     standings
       .filter((s) => {
-        const isRound2 =
-          /2|final/i.test(roundHeader) || bkEvent?.data?.status === "r2";
-        return isRound2 ? s.r2Dist !== null : s.r1Dist !== null;
+        if (s.status && s.status !== "ok") return false;
+        if (isRound2) {
+          return s.r2Dist !== null || (!isLiveActive && (s.rank !== null || s.totalPts !== null));
+        }
+        return s.r1Dist !== null || s.r2Dist !== null || s.rank !== null || s.totalPts !== null;
       })
       .map((s) => s.bib),
   );
 
   const combinedStartlist = bkStartJumpers.length > 0 ? bkStartJumpers : startlistFis;
-  let nextJumpers = combinedStartlist
-    .filter((item) => !jumpedBibs.has(item.bib) && item.bib !== currentJumper?.bib)
-    .slice(0, 60);
+  // Bei abgeschlossenen Bewerben oder historisch gewählten Runden keine veraltete "Als Nächstes"-Warteschlange anzeigen!
+  const isViewingPastRound = Boolean(cleanRound && cleanRound !== bkEvent?.data?.status?.toLowerCase());
+  let nextJumpers =
+    isLiveActive && !isViewingPastRound
+      ? combinedStartlist
+          .filter((item) => !jumpedBibs.has(item.bib) && item.bib !== currentJumper?.bib)
+          .slice(0, 60)
+      : [];
 
   // Wenn Berkutschi explizit `data.next` liefert, diesen Springer ganz an Position 1 von `nextJumpers` setzen!
   const bkNext = bkEvent?.data?.next;
-  if (bkNext?.lastname) {
+  if (isLiveActive && !isViewingPastRound && bkNext?.lastname) {
     const nextBib = parseBibNumber(bkNext.bib) ?? 0;
     const nextName = [bkNext.firstname, formatCommaName(String(bkNext.lastname))]
       .filter(Boolean)

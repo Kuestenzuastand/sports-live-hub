@@ -435,6 +435,38 @@ export const SKI_JUMPING_HILLS: SkiJumpingHillProfile[] = [
     accentColor: "#22c55e",
     matchKeywords: ["ljubno"],
   },
+  {
+    id: "kulm",
+    place: "Bad Mitterndorf / Kulm",
+    country: "AUT",
+    hillName: "Kulm-Skiflugschanze (Tauplitz)",
+    hillSize: 235,
+    kPoint: 200,
+    recordMeters: 244.0,
+    recordHolder: "P. Prevc",
+    isSkiFlying: true,
+    hasWindNets: true,
+    towerStyle: "flying-planica",
+    backdrop: "alps-wide",
+    accentColor: "#f87171",
+    matchKeywords: ["kulm", "mitterndorf", "tauplitz"],
+  },
+  {
+    id: "oberstdorf-flying",
+    place: "Oberstdorf (Skifliegen)",
+    country: "GER",
+    hillName: "Heini-Klopfer-Skiflugschanze",
+    hillSize: 235,
+    kPoint: 200,
+    recordMeters: 242.5,
+    recordHolder: "D. Prevc",
+    isSkiFlying: true,
+    hasWindNets: true,
+    towerStyle: "flying-vikersund",
+    backdrop: "alps-sharp",
+    accentColor: "#60a5fa",
+    matchKeywords: ["heini-klopfer", "klopfer", "oberstdorf flying"],
+  },
 ];
 
 export interface HillTechnicalSpecs {
@@ -456,6 +488,8 @@ const KNOWN_HILL_SPECS: Record<string, Partial<HillTechnicalSpecs>> = {
   bischofshofen: { inrunLengthM: 118.5, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 4.86, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 93.2 },
   planica: { inrunLengthM: 133.8, takeoffAngleDeg: 11.5, gateFactorPtsPerM: 8.64, headwindFactor: 14.4, tailwindFactor: 21.6, typicalTakeoffSpeedKmh: 102.5 },
   vikersund: { inrunLengthM: 134.0, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 8.64, headwindFactor: 14.4, tailwindFactor: 21.6, typicalTakeoffSpeedKmh: 102.0 },
+  kulm: { inrunLengthM: 121.4, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 8.46, headwindFactor: 14.4, tailwindFactor: 21.6, typicalTakeoffSpeedKmh: 101.8 },
+  "oberstdorf-flying": { inrunLengthM: 128.0, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 8.46, headwindFactor: 14.4, tailwindFactor: 21.6, typicalTakeoffSpeedKmh: 101.5 },
   titisee: { inrunLengthM: 98.1, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.67, headwindFactor: 10.8, tailwindFactor: 13.07, typicalTakeoffSpeedKmh: 91.5 },
   engelberg: { inrunLengthM: 103.5, takeoffAngleDeg: 10.5, gateFactorPtsPerM: 7.56, headwindFactor: 10.8, tailwindFactor: 16.2, typicalTakeoffSpeedKmh: 91.2 },
   willingen: { inrunLengthM: 107.0, takeoffAngleDeg: 11.0, gateFactorPtsPerM: 7.94, headwindFactor: 11.7, tailwindFactor: 17.55, typicalTakeoffSpeedKmh: 93.8 },
@@ -488,6 +522,10 @@ export function matchHillProfile(
   fallbackK?: number,
 ): SkiJumpingHillProfile {
   const low = placeText.toLowerCase();
+  if (low.includes("oberstdorf") && ((fallbackHs ?? 0) >= 200 || /flying|skiflug|klopfer/i.test(low))) {
+    const flyingO = SKI_JUMPING_HILLS.find((h) => h.id === "oberstdorf-flying");
+    if (flyingO) return flyingO;
+  }
   const hit = SKI_JUMPING_HILLS.find((h) => h.matchKeywords.some((k) => low.includes(k)));
   if (hit) return hit;
 

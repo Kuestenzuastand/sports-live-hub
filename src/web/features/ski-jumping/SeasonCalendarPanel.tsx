@@ -191,16 +191,16 @@ export function SeasonCalendarPanel({ schedule, onOpenCodex }: Props) {
                 const fisResultsUrl = `https://www.fis-ski.com/DB/general/results.html?sectorcode=JP&raceid=${item.raceId}`;
                 return (
                   <div key={item.raceId} className="lb-item">
-                    <div className="lb-row" style={{ cursor: "default", flexWrap: "wrap", gap: "0.5rem" }}>
-                      <div className="lb-identity">
-                        <div className="lb-name-line" style={{ fontSize: "0.85rem" }}>
-                          <span className={`pill ${item.gender === "l" ? "purple" : "blue"}`} style={{ fontSize: "0.6rem" }}>
+                    <div className="lb-row" style={{ cursor: "default", flexWrap: "wrap", gap: "0.45rem" }}>
+                      <div className="lb-identity" style={{ flex: "1 1 220px" }}>
+                        <div className="lb-name-line" style={{ fontSize: "0.85rem", whiteSpace: "normal", overflow: "visible" }}>
+                          <span className={`pill ${item.gender === "l" ? "purple" : "blue"}`} style={{ fontSize: "0.6rem", flexShrink: 0 }}>
                             {gText}
                           </span>
                           <span>{item.discipline}</span>
-                          {item.hasResults && <span className="pill green" style={{ fontSize: "0.58rem" }}>Ergebnis</span>}
+                          {item.hasResults && <span className="pill green" style={{ fontSize: "0.58rem", flexShrink: 0 }}>Ergebnis</span>}
                         </div>
-                        <div className="lb-sub-line num">
+                        <div className="lb-sub-line num" style={{ whiteSpace: "normal", flexWrap: "wrap" }}>
                           <span>{formatDateTimeDe(item)}</span>
                           {item.codex && <span>· Codex {item.codex}</span>}
                         </div>

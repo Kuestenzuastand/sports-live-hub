@@ -449,6 +449,7 @@ export function TippspielPanel({
             <div>
               <div className="kpi-label" style={{ color: "#fbbf24", marginBottom: "0.2rem" }}>1. Platz (Sieger)</div>
               <input
+                type="text"
                 list={datalistId}
                 placeholder="Name eingeben oder auswählen…"
                 value={p1}
@@ -460,6 +461,7 @@ export function TippspielPanel({
             <div>
               <div className="kpi-label" style={{ color: "#e2e8f0", marginBottom: "0.2rem" }}>2. Platz</div>
               <input
+                type="text"
                 list={datalistId}
                 placeholder="Name eingeben oder auswählen…"
                 value={p2}
@@ -471,6 +473,7 @@ export function TippspielPanel({
             <div>
               <div className="kpi-label" style={{ color: "#fb923c", marginBottom: "0.2rem" }}>3. Platz</div>
               <input
+                type="text"
                 list={datalistId}
                 placeholder="Name eingeben oder auswählen…"
                 value={p3}
@@ -583,9 +586,9 @@ export function TippspielPanel({
 
           {showManualResult && (
             <form onSubmit={handleManualResult} style={{ display: "flex", flexDirection: "column", gap: "0.4rem", paddingTop: "0.45rem", borderTop: "1px solid var(--border-subtle)" }}>
-              <input list={datalistId} placeholder="Offiziell 1. Platz" value={resP1} onChange={(e) => setResP1(e.target.value)} required />
-              <input list={datalistId} placeholder="Offiziell 2. Platz" value={resP2} onChange={(e) => setResP2(e.target.value)} required />
-              <input list={datalistId} placeholder="Offiziell 3. Platz" value={resP3} onChange={(e) => setResP3(e.target.value)} required />
+              <input type="text" list={datalistId} placeholder="Offiziell 1. Platz" value={resP1} onChange={(e) => setResP1(e.target.value)} style={{ width: "100%" }} required />
+              <input type="text" list={datalistId} placeholder="Offiziell 2. Platz" value={resP2} onChange={(e) => setResP2(e.target.value)} style={{ width: "100%" }} required />
+              <input type="text" list={datalistId} placeholder="Offiziell 3. Platz" value={resP3} onChange={(e) => setResP3(e.target.value)} style={{ width: "100%" }} required />
               <button type="submit" className="btn primary" disabled={saving} style={{ justifyContent: "center" }}>
                 Ergebnis speichern &amp; Punkte berechnen
               </button>

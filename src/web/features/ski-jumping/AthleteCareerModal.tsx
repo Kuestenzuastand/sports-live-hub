@@ -320,13 +320,14 @@ export function AthleteCareerModal({
                   if (wcPts.length < 2) return null;
                   const maxRank = Math.max(30, ...wcPts.map((x) => x.ranks.WC!.rank));
                   const w = 420;
-                  const h = 130;
-                  const padX = 28;
-                  const padY = 18;
+                  const h = 136;
+                  const padLeft = 36;
+                  const padRight = 22;
+                  const padY = 22;
                   const pts = wcPts.map((item, idx) => {
-                    const x = padX + (idx / (wcPts.length - 1)) * (w - padX * 2);
+                    const x = padLeft + (idx / (wcPts.length - 1)) * (w - padLeft - padRight);
                     const rk = item.ranks.WC!.rank;
-                    const y = padY + ((rk - 1) / Math.max(1, maxRank - 1)) * (h - padY * 2 - 14);
+                    const y = padY + ((rk - 1) / Math.max(1, maxRank - 1)) * (h - padY * 2 - 12);
                     return { x, y, rk, label: item.seasonLabel.slice(-5) };
                   });
                   const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
@@ -336,13 +337,13 @@ export function AthleteCareerModal({
                         Gesamtweltcup-Verlauf (Platzierung pro Saison)
                       </div>
                       <svg viewBox={`0 0 ${w} ${h}`} width="100%" style={{ display: "block", height: "auto" }}>
-                        <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="rgba(245,184,46,0.28)" strokeDasharray="3 3" />
-                        <text x={padX - 4} y={padY + 3} textAnchor="end" fill="#fbbf24" fontSize="8" fontFamily="monospace">1.</text>
+                        <line x1={padLeft - 8} y1={padY} x2={w - padRight + 6} y2={padY} stroke="rgba(245,184,46,0.28)" strokeDasharray="3 3" />
+                        <text x={padLeft - 12} y={padY + 3} textAnchor="end" fill="#fbbf24" fontSize="8" fontFamily="monospace">1.</text>
                         <polyline fill="none" stroke="#00d4ff" strokeWidth="2.4" points={poly} />
                         {pts.map((p) => (
                           <g key={p.label}>
                             <circle cx={p.x} cy={p.y} r="4" fill={p.rk <= 3 ? "#fbbf24" : "#00d4ff"} stroke="#090c12" strokeWidth="1.4" />
-                            <text x={p.x} y={p.y - 7} textAnchor="middle" fill="#e2e8f0" fontSize="9" fontWeight="700" fontFamily="monospace">
+                            <text x={p.x} y={p.y - 8} textAnchor="middle" fill="#e2e8f0" fontSize="9" fontWeight="700" fontFamily="monospace">
                               {p.rk}.
                             </text>
                             <text x={p.x} y={h - 4} textAnchor="middle" fill="#8fa3bf" fontSize="8" fontFamily="monospace">
@@ -355,42 +356,60 @@ export function AthleteCareerModal({
                   );
                 })()}
 
-                {/* Saison-für-Saison Cup-Tabelle */}
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Saison</th>
-                        <th className="right">WC</th>
-                        <th className="right">Tournee</th>
-                        <th className="right">Skiflug</th>
-                        <th className="right">RAW</th>
-                        <th className="right">GP</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {cupHistory.map((row) => (
-                        <tr key={row.seasonCode}>
-                          <td className="num" style={{ fontWeight: 700 }}>{row.seasonLabel}</td>
-                          {(["WC", "4H", "SF", "RAW", "GP"] as SkiCupCode[]).map((c) => {
-                            const entry = row.ranks[c];
-                            return (
-                              <td key={c} className="right num">
-                                {entry ? (
-                                  <span style={{ color: positionColor(entry.rank), fontWeight: entry.rank <= 3 ? 800 : 600 }}>
-                                    {entry.rank}. <span className="muted-text" style={{ fontSize: "0.68rem" }}>({entry.points})</span>
-                                  </span>
-                                ) : (
-                                  <span className="muted-text">—</span>
-                                )}
+                {/* Saison-für-Saison Cup-Tabelle (kompakt, inkl. COC wenn vorhanden) */}
+                {(() => {
+                  const hasCoc = cupHistory.some((r) => Boolean(r.ranks.COC));
+                  const cols: Array<{ code: SkiCupCode; label: string }> = [
+                    { code: "WC", label: "WC" },
+                    { code: "4H", label: "4HT" },
+                    { code: "SF", label: "Flug" },
+                    { code: "RAW", label: "RAW" },
+                    { code: "GP", label: "GP" },
+                    ...(hasCoc ? [{ code: "COC" as SkiCupCode, label: "COC" }] : []),
+                  ];
+                  return (
+                    <div className="table-wrap">
+                      <table className="data-table" style={{ fontSize: "0.73rem" }}>
+                        <thead>
+                          <tr>
+                            <th style={{ padding: "0.42rem 0.4rem" }}>Saison</th>
+                            {cols.map((c) => (
+                              <th key={c.code} className="right" style={{ padding: "0.42rem 0.35rem" }}>
+                                {c.label}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {cupHistory.map((row) => (
+                            <tr key={row.seasonCode}>
+                              <td className="num" style={{ fontWeight: 700, padding: "0.4rem 0.4rem" }}>
+                                {row.seasonLabel}
                               </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                              {cols.map((c) => {
+                                const entry = row.ranks[c.code];
+                                return (
+                                  <td key={c.code} className="right num" style={{ padding: "0.4rem 0.35rem" }}>
+                                    {entry ? (
+                                      <span style={{ color: positionColor(entry.rank), fontWeight: entry.rank <= 3 ? 800 : 600 }}>
+                                        {entry.rank}.{" "}
+                                        <span className="muted-text" style={{ fontSize: "0.64rem" }}>
+                                          ({entry.points})
+                                        </span>
+                                      </span>
+                                    ) : (
+                                      <span className="muted-text">—</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
               </>
             )
           ) : (

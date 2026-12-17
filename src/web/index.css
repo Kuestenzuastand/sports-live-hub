@@ -747,8 +747,10 @@ body {
 }
 
 select,
+input:not([type]),
 input[type="text"],
-input[type="number"] {
+input[type="number"],
+input[type="search"] {
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border-bright);
@@ -996,8 +998,12 @@ table.data-table tbody tr:hover {
   background: rgba(255, 255, 255, 0.03);
 }
 
-.right { text-align: right; }
-.center { text-align: center; }
+.right,
+table.data-table th.right,
+table.data-table td.right { text-align: right; }
+.center,
+table.data-table th.center,
+table.data-table td.center { text-align: center; }
 
 .traffic-light {
   display: flex;
