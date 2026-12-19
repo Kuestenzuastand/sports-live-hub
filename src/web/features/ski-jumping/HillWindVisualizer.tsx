@@ -1266,7 +1266,13 @@ export function HillWindVisualizer({
         <div className="kpi-box" style={{ marginTop: "0.6rem" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.45rem", flexWrap: "wrap", marginBottom: "0.45rem" }}>
             <span className="kpi-label">
-              Rekonstruierte Flug-Windzonen ({flightReconstruction.phase === "flying" ? "Live im Flug" : "Eingefroren"})
+              Rekonstruierte Flug-Windzonen (
+              {flightReconstruction.phase === "flying"
+                ? "Live im Flug"
+                : flightReconstruction.jumperKey?.includes(":")
+                  ? `Letzter Sprung · ${flightReconstruction.jumperKey.split(":").slice(1).join(":")}`
+                  : "Eingefroren"}
+              )
             </span>
             <span className="pill green num">
               {flightReconstruction.inFlightTickCount} Ticks · {flightReconstruction.elapsedFlightSec.toFixed(1)}s Flug

@@ -93,6 +93,7 @@ export function useBerkutschiLiveStream(
   httpJumper: CurrentJumperState | null,
 ): UseBerkutschiLiveStreamResult {
   const engineRef = useRef<WindFlightReconstructor>(new WindFlightReconstructor(hillSize));
+  const lastCompletedRef = useRef<FlightReconstructionSnapshot | null>(null);
   const lastHillSizeRef = useRef<number>(hillSize);
   const [status, setStatus] = useState<BerkutschiStreamStatus>("idle");
   const [packetsReceived, setPacketsReceived] = useState<number>(0);
@@ -101,17 +102,32 @@ export function useBerkutschiLiveStream(
     () => engineRef.current.getSnapshot(),
   );
 
+  // Zwischen zwei Sprüngen (solange der nächste Springer noch am Balken sitzt) die
+  // eingefrorenen Zonen des letzten Sprungs behalten, statt die Anzeige auszublenden!
+  const applySnapshot = (snap: FlightReconstructionSnapshot) => {
+    if (snap.hasLiveZoneReconstruction) {
+      lastCompletedRef.current = snap;
+      setFlightReconstruction(snap);
+    } else if (snap.phase === "waiting" && lastCompletedRef.current?.hasLiveZoneReconstruction) {
+      setFlightReconstruction(lastCompletedRef.current);
+    } else {
+      setFlightReconstruction(snap);
+    }
+  };
+
   // Bei Schanzen- oder Event-Wechsel Rekonstruktor sauber neu initialisieren
   useEffect(() => {
     if (lastHillSizeRef.current !== hillSize || !codex) {
       lastHillSizeRef.current = hillSize;
       engineRef.current = new WindFlightReconstructor(hillSize);
+      lastCompletedRef.current = null;
       setFlightReconstruction(engineRef.current.getSnapshot());
     }
   }, [hillSize, codex]);
 
   useEffect(() => {
     engineRef.current = new WindFlightReconstructor(hillSize);
+    lastCompletedRef.current = null;
     setFlightReconstruction(engineRef.current.getSnapshot());
     setPacketsReceived(0);
     setLivePatch(null);
@@ -135,7 +151,7 @@ export function useBerkutschiLiveStream(
       hasTakeoffSpeed: httpJumper.speedKmh !== null,
       hasLanded: httpJumper.lastDistM !== null,
     });
-    setFlightReconstruction(snap);
+    applySnapshot(snap);
   }, [isLiveActive, httpJumper, status]);
 
   // Direkter ActionCable WebSocket zu Berkutschi (`CompetitionChannel`)
@@ -250,7 +266,7 @@ export function useBerkutschiLiveStream(
                 hasTakeoffSpeed: speedKmh !== null,
                 hasLanded: lastDistM !== null,
               });
-              setFlightReconstruction(snap);
+              applySnapshot(snap);
             }
           } else if (light) {
             setLivePatch((prev) => (prev ? { ...prev, light, receivedAtMs: now } : prev));

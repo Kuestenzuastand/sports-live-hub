@@ -271,8 +271,8 @@ export class WindFlightReconstructor {
     if (this.phase === "waiting") {
       if (this.baselineWind === null) {
         this.baselineWind = input.windAvgMs;
-        // Wenn Absprunggeschwindigkeit bereits vorliegt und Wind != 0, startet Flug direkt mit Tick 1
-        if (input.hasTakeoffSpeed && Math.abs(input.windAvgMs) > 1e-6) {
+        // Sobald Anlaufgeschwindigkeit vorliegt (Absprung am Schanzentisch), startet Flug direkt mit Tick 1 (auch bei 0.00 m/s!)
+        if (input.hasTakeoffSpeed) {
           this.phase = "flying";
           this.flightStartMs = input.timestampMs;
           this.ticks.push({
@@ -311,7 +311,7 @@ export class WindFlightReconstructor {
       return this.getSnapshot();
     }
 
-    // 3. Im Flug (oder kurz nach Landung, wenn der finale Wind-Tick noch 50–1500ms nach der Weite eintrifft)
+    // 3. Im Flug (oder kurz nach Landung, wenn der finale Wind-Tick noch 50–2000ms nach der Weite eintrifft)
     const lastTick = this.ticks[this.ticks.length - 1];
     const isDuplicate = lastTick && Math.abs(input.windAvgMs - lastTick.avgMs) < 1e-6;
 
@@ -320,15 +320,44 @@ export class WindFlightReconstructor {
     }
 
     if (isDuplicate) {
-      // Rapid AnyCable/WebSocket-Bursts (oft 10–300ms auseinander) NICHT als Landung werten!
-      // Erst schließen, wenn Weite vorliegt und > 2s nach Landung kein neuer Wind-Tick mehr kam,
-      // oder im fixedDt-Batch-Modus (Tests) nach >= 2 identischen Ticks.
       const msSinceLast = lastTick ? input.timestampMs - lastTick.rawTimestampMs : 0;
-      if (
-        (this.landedAtMs !== null && input.timestampMs - this.landedAtMs >= 2000) ||
-        (this.fixedDtSec !== null && msSinceLast >= this.fixedDtSec * 1500)
-      ) {
+      // 3a. Nach Landung (Weite liegt vor): > 1.8s kein neuer Windwert mehr -> Abschluss-Tick & einfrieren
+      if (this.landedAtMs !== null && input.timestampMs - this.landedAtMs >= 1800) {
+        if (lastTick && lastTick.tSec < this.maxFlightSec - 0.4) {
+          const rawElapsed =
+            ((this.landedAtMs - (this.flightStartMs ?? this.landedAtMs)) / 1000) + 0.4;
+          const endSec = Math.max(lastTick.tSec + 0.4, Math.min(rawElapsed, this.maxFlightSec));
+          this.ticks.push({
+            tSec: endSec,
+            avgMs: input.windAvgMs,
+            rawTimestampMs: this.landedAtMs,
+          });
+        }
         this.phase = "landed";
+        return this.getSnapshot();
+      }
+      // 3b. Im fixedDt-Batch-Modus (Tests): >= 2 identische Folge-Ticks -> Landung
+      if (this.fixedDtSec !== null) {
+        if (msSinceLast >= this.fixedDtSec * 1500) {
+          this.phase = "landed";
+        }
+        return this.getSnapshot();
+      }
+      // 3c. Rapid AnyCable-Bursts (< 750ms) ignorieren
+      if (msSinceLast < 750 || this.landedAtMs !== null) {
+        return this.getSnapshot();
+      }
+      // 3d. Aktiver Flug mit stabilem Wind (>= 750ms später, noch nicht gelandet):
+      //     Konstanter laufender Mittelwert ist echte Information (Zone hat exakt diesen Wind!)
+      const rawElapsed =
+        ((input.timestampMs - (this.flightStartMs ?? input.timestampMs)) / 1000) + 0.4;
+      if (rawElapsed <= this.maxFlightSec) {
+        const elapsedSec = Math.max((lastTick?.tSec ?? 0) + 0.4, Math.min(rawElapsed, this.maxFlightSec));
+        this.ticks.push({
+          tSec: elapsedSec,
+          avgMs: input.windAvgMs,
+          rawTimestampMs: input.timestampMs,
+        });
       }
       return this.getSnapshot();
     }
@@ -373,24 +402,32 @@ export class WindFlightReconstructor {
       }
     }
 
-    // Zonen entlang der bisherigen Flugzeit tSec berechnen, abgeschlossene Zonen einfrieren
-    let prevZoneEndIdx = -1;
+    // Stückweise-konstante Windsegmente zwischen aufeinanderfolgenden Ticks (t_{k-1}, t_k] berechnen:
+    // w_seg = (t_k * w_bar[k] - t_{k-1} * w_bar[k-1]) / (t_k - t_{k-1})
+    // Reduziert sich bei feinen Ticks exakt auf die Block-Inverse, füllt aber auch bei gröberem
+    // 1–2s-Takt alle tatsächlich durchflogenen Zwischenzonen lückenlos (keine künstlichen "—"-Löcher!).
+    const segments: Array<{ t0: number; t1: number; wind: number }> = [];
+    for (let i = 0; i < n; i += 1) {
+      const t0 = i === 0 ? 0 : this.ticks[i - 1].tSec;
+      const w0 = i === 0 ? 0 : this.ticks[i - 1].avgMs;
+      const t1 = this.ticks[i].tSec;
+      const w1 = this.ticks[i].avgMs;
+      const dt = t1 - t0;
+      if (dt > 1e-6) {
+        segments.push({ t0, t1, wind: clampWind((t1 * w1 - t0 * w0) / dt) });
+      }
+    }
+
+    const tMax = n > 0 ? this.ticks[n - 1].tSec : 0;
     let prevZoneSpeed: number | null = null;
     const zones: ReconstructedWindZone[] = [];
 
     for (const def of defs) {
-      // Alle Ticks, die in diese Zone fallen
-      let zoneEndIdx = prevZoneEndIdx;
-      for (let i = prevZoneEndIdx + 1; i < n; i += 1) {
-        if (this.ticks[i].tSec <= def.endSec + 1e-6) {
-          zoneEndIdx = i;
-        } else {
-          break;
-        }
-      }
+      const zStart = def.startSec;
+      const zEnd = Number.isFinite(def.endSec) ? def.endSec : Math.max(zStart + 0.8, tMax);
 
-      const tickCount = zoneEndIdx - prevZoneEndIdx;
-      if (tickCount <= 0) {
+      // Noch nicht erreicht, wenn der Flug diese Zone noch gar nicht betreten hat
+      if (n === 0 || tMax <= zStart + 1e-6) {
         zones.push({
           ...def,
           speedMs: null,
@@ -402,12 +439,11 @@ export class WindFlightReconstructor {
       }
 
       const zonePassed =
-        this.phase === "landed" || (n > 0 && this.ticks[n - 1].tSec > def.endSec + 1e-6);
+        this.phase === "landed" || tMax > def.endSec + 1e-6;
 
       // Falls Zone bereits eingerastet wurde, eingefrorenen Wert beibehalten
       const locked = this.lockedZoneValues.get(def.id);
       if (locked && zonePassed) {
-        prevZoneEndIdx = zoneEndIdx;
         prevZoneSpeed = locked.speedMs;
         zones.push({
           ...def,
@@ -419,36 +455,59 @@ export class WindFlightReconstructor {
         continue;
       }
 
-      // Block-Inverse über Zeitgewichte t_a, t_b (reduziert sich bei fixem dt exakt auf (b*w_b - a*w_a)/(b-a))
-      const tb = this.ticks[zoneEndIdx].tSec;
-      const wb = this.ticks[zoneEndIdx].avgMs;
-      const ta = prevZoneEndIdx >= 0 ? this.ticks[prevZoneEndIdx].tSec : 0;
-      const wa = prevZoneEndIdx >= 0 ? this.ticks[prevZoneEndIdx].avgMs : 0;
+      // Zeitgewichteter Durchschnitt aller Windsegmente innerhalb [zStart, zEnd]
+      let weightSum = 0;
+      let valSum = 0;
+      let directTicks = 0;
+      for (let i = 0; i < n; i += 1) {
+        const t = this.ticks[i].tSec;
+        if (t > zStart + 1e-6 && t <= def.endSec + 1e-6) {
+          directTicks += 1;
+        }
+      }
+      for (const seg of segments) {
+        const ovStart = Math.max(zStart, seg.t0);
+        const ovEnd = Math.min(zEnd, seg.t1);
+        const ov = ovEnd - ovStart;
+        if (ov > 1e-6) {
+          weightSum += ov;
+          valSum += ov * seg.wind;
+        }
+      }
 
-      const denom = tb - ta;
-      const rawZoneWind = denom > 1e-6 ? (tb * wb - ta * wa) / denom : wb;
+      if (weightSum <= 1e-6) {
+        zones.push({
+          ...def,
+          speedMs: null,
+          direction: "none",
+          status: "unreached",
+          tickCount: 0,
+        });
+        continue;
+      }
 
-      // Anti-Zappel-Glättung für den allerersten Tick einer neu betretenen Zone (k - a == 1)
+      const rawZoneWind = valSum / weightSum;
+      const effectiveTickCount = Math.max(1, directTicks);
+
+      // Anti-Zappel-Glättung für den allerersten Tick einer neu betretenen Zone
       let computedWind = clampWind(rawZoneWind);
       let status: ReconstructedZoneStatus = zonePassed ? "locked" : "active";
-      if (!zonePassed && tickCount === 1 && prevZoneSpeed !== null) {
+      if (!zonePassed && directTicks === 1 && prevZoneSpeed !== null) {
         computedWind = clampWind(0.55 * rawZoneWind + 0.45 * prevZoneSpeed);
         status = "preliminary";
       }
 
       if (zonePassed) {
-        this.lockedZoneValues.set(def.id, { speedMs: computedWind, tickCount });
+        this.lockedZoneValues.set(def.id, { speedMs: computedWind, tickCount: effectiveTickCount });
       }
 
-      prevZoneEndIdx = zoneEndIdx;
       prevZoneSpeed = computedWind;
-
       zones.push({
         ...def,
         speedMs: computedWind,
         direction: classifyWindDirection(computedWind),
         status,
-        tickCount,
+        tickCount: effectiveTickCount,
       });
     }
 
@@ -458,7 +517,8 @@ export class WindFlightReconstructor {
       elapsedFlightSec,
       inFlightTickCount: n,
       avgTickIntervalSec,
-      hasLiveZoneReconstruction: n >= 3,
+      // Ab 2 Flug-Ticks (oder abgeschlossenem Sprung mit mind. 1 gemessenem Flug-Tick) konsistent aktiv!
+      hasLiveZoneReconstruction: n >= 2 || (this.phase === "landed" && n >= 1),
       zones,
     };
   }

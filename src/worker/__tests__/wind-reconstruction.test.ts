@@ -145,7 +145,28 @@ describe("Ski Jumping Wind-Zone Reconstruction (Inverse Moving Average & Live St
     expect(snap.phase).toBe("landed");
     expect(snap.inFlightTickCount).toBe(4);
     expect(snap.hasLiveZoneReconstruction).toBe(true);
-    expect(snap.zones[0].speedMs).not.toBeNull();
-    expect(snap.zones[4].speedMs).not.toBeNull();
+    // Alle 5 Zonen (W1..W5) sind lückenlos befüllt (keine "—"-Löcher in W2/W3 mehr!)
+    expect(snap.zones.every((z) => z.speedMs !== null && z.status === "locked")).toBe(true);
+  });
+
+  it("handles 2-tick jumps, steady-wind flights, and 0.00 m/s takeoffs consistently", () => {
+    const engine = new WindFlightReconstructor(140);
+    const t0 = 1_766_151_000_000;
+
+    // Sprung mit nur 2 Windwerten (0.00 am Tisch, -0.40 bei Landung)
+    engine.pushTick({ jumperKey: "10:A", timestampMs: t0, windAvgMs: 0.0, hasTakeoffSpeed: true, hasLanded: false });
+    const snap2 = engine.pushTick({ jumperKey: "10:A", timestampMs: t0 + 3800, windAvgMs: -0.4, hasTakeoffSpeed: true, hasLanded: true });
+    expect(snap2.hasLiveZoneReconstruction).toBe(true);
+    expect(snap2.zones.every((z) => z.speedMs !== null)).toBe(true);
+
+    // Sprung mit konstantem Wind (-0.50 über den gesamten Hang)
+    engine.pushTick({ jumperKey: "11:B", timestampMs: t0 + 20000, windAvgMs: -0.5, hasTakeoffSpeed: true, hasLanded: false });
+    engine.pushTick({ jumperKey: "11:B", timestampMs: t0 + 21200, windAvgMs: -0.5, hasTakeoffSpeed: true, hasLanded: false });
+    engine.pushTick({ jumperKey: "11:B", timestampMs: t0 + 22600, windAvgMs: -0.5, hasTakeoffSpeed: true, hasLanded: false });
+    engine.pushTick({ jumperKey: "11:B", timestampMs: t0 + 24000, windAvgMs: -0.5, hasTakeoffSpeed: true, hasLanded: true });
+    const snapSteady = engine.pushTick({ jumperKey: "11:B", timestampMs: t0 + 26000, windAvgMs: -0.5, hasTakeoffSpeed: true, hasLanded: true });
+    expect(snapSteady.phase).toBe("landed");
+    expect(snapSteady.hasLiveZoneReconstruction).toBe(true);
+    expect(snapSteady.zones.every((z) => z.speedMs === -0.5)).toBe(true);
   });
 });
