@@ -1070,8 +1070,32 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
   let schedule: SkiJumpingScheduleItem[] = [];
 
   try {
-    const resp = await fetch(calendarStatusUrl, { headers: { "User-Agent": USER_AGENT } });
-    if (resp.ok) {
+    // raw.githubusercontent.com aktualisiert sofort nach Git-Push (kein 10-Min-GitHub-Pages-Delay),
+    // fallback auf calendarStatusUrl (GitHub Pages)
+    const ghPagesMatch = calendarStatusUrl.match(/^https:\/\/([^.]+)\.github\.io\/([^/]+)\/(.+)$/i);
+    const statusUrls = ghPagesMatch
+      ? [
+          `https://raw.githubusercontent.com/${ghPagesMatch[1]}/${ghPagesMatch[2]}/main/docs/${ghPagesMatch[3]}`,
+          calendarStatusUrl,
+        ]
+      : [calendarStatusUrl];
+
+    let resp: Response | null = null;
+    for (const u of statusUrls) {
+      try {
+        const r = await fetch(u, {
+          headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+          cf: { cacheTtlByStatus: { "200-299": 60, "400-599": 0 } },
+        } as RequestInit);
+        if (r.ok) {
+          resp = r;
+          break;
+        }
+      } catch {
+        // try next
+      }
+    }
+    if (resp && resp.ok) {
       const json = (await resp.json()) as {
         generated_utc?: string;
         standings_overall_wc?: { men?: OverallWcEntry[]; women?: OverallWcEntry[] };
@@ -1176,7 +1200,7 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
 
   const allPresets = [...presetMap.values()];
 
-  // Nur Events im aktuellen Live-Zeitfenster (heute bzw. startUtc - 90 Min. bis +6 Std.) per live.xml (und Berkutschi-Fallback) als LIVE prüfen!
+  // Nur Events im aktuellen Live-Zeitfenster (heute bzw. startUtc - 90 Min. bis +6 Std.) per live.xml, follow-pda & Berkutschi als LIVE prüfen!
   const presets = await Promise.all(
     allPresets.map(async (p) => {
       const startMs = p.startUtc ? Date.parse(p.startUtc) : NaN;
@@ -1186,26 +1210,25 @@ export async function fetchSkiJumpingEvents(calendarStatusUrl: string): Promise<
         : p.date === todayStr;
       if (!inLiveWindow) return p;
 
-      const xmlRes = await fetchFisResource(`/jp-${p.codex}/live.xml`);
-      if (xmlRes.text) {
-        const { isLiveActive } = parseLiveXmlVersion(xmlRes.text, xmlRes.lastModifiedMs, nowMs);
-        if (isLiveActive) return { ...p, status: "live" as const };
-        // live.xml existiert bereits, ist aber älter als 25 Min. und hat Flag 5 → Bewerb ist beendet
-        if (hasStart && nowMs > startMs + 45 * 60_000) {
-          return { ...p, status: "finished" as const };
-        }
-        return p;
+      const [xmlRes, followHtml, bk] = await Promise.all([
+        fetchFisResource(`/jp-${p.codex}/live.xml`),
+        fetchFisText(`/jp-${p.codex}/follow-pda.htm`),
+        fetchBerkutschiJson<BerkutschiEventPayload>(`/events/${Number(p.codex)}.json`),
+      ]);
+
+      const xmlActive = xmlRes.text
+        ? parseLiveXmlVersion(xmlRes.text, xmlRes.lastModifiedMs, nowMs).isLiveActive
+        : false;
+      const followActive = Boolean(followHtml.trim() && parseFollowPdaHtml(followHtml));
+      const bkLight = parseBerkutschiLight(bk?.data?.light);
+      const bkNextActive = Boolean(bk?.data?.next?.lastname);
+
+      if (xmlActive || followActive || bkNextActive || Boolean(bkLight)) {
+        return { ...p, status: "live" as const };
       }
 
-      // Fallback falls live.xml gerade noch 404 ist, aber Berkutschi schon einen aktiven Springer meldet (z. B. direkt zum Start)
-      const inTightStartWindow = hasStart
-        ? nowMs >= startMs - 45 * 60_000 && nowMs <= startMs + 4 * 3600_000
-        : p.date === todayStr;
-      if (inTightStartWindow) {
-        const bk = await fetchBerkutschiJson<BerkutschiEventPayload>(`/events/${Number(p.codex)}.json`);
-        if (bk?.data?.current) {
-          return { ...p, status: "live" as const };
-        }
+      if (xmlRes.text && hasStart && nowMs > startMs + 45 * 60_000) {
+        return { ...p, status: "finished" as const };
       }
       return p;
     }),
@@ -1968,7 +1991,11 @@ export async function fetchSkiJumpingLive(
     }
   }
 
-  const isLiveActive = xmlLive || Boolean(followHtml.trim());
+  const isLiveActive =
+    xmlLive ||
+    Boolean(followHtml.trim()) ||
+    Boolean(bkEvent?.data?.next?.lastname) ||
+    Boolean(bkLight);
 
   const preset = PRESET_EVENTS.find((p) => p.codex === codex);
   const hsMatch = eventTitle.match(/HS\s*(\d{2,3})/i);

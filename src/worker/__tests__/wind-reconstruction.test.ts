@@ -111,4 +111,41 @@ describe("Ski Jumping Wind-Zone Reconstruction (Inverse Moving Average & Live St
     // Unten klar positiver als oben!
     expect(profile!.zones[2].speedMs).toBeGreaterThan(profile!.zones[0].speedMs);
   });
+
+  it("reconstructs live zones from real Engelberg AnyCable WebSocket bursts + delayed post-landing wind", () => {
+    const engine = new WindFlightReconstructor(140);
+    const t0 = 1_766_150_800_000;
+
+    // Vorlauf am Balken (-0.37 ohne Speed)
+    let snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0, windAvgMs: -0.37, hasTakeoffSpeed: false, hasLanded: false });
+    expect(snap.phase).toBe("waiting");
+
+    // Absprung: speed=94.8 kommt rein (Wind noch -0.37) -> Flug startet als Tick 1!
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 7671, windAvgMs: -0.37, hasTakeoffSpeed: true, hasLanded: false });
+    expect(snap.phase).toBe("flying");
+    expect(snap.inFlightTickCount).toBe(1);
+
+    // +301ms: Wind ändert sich auf -0.32, gefolgt von 3 AnyCable-Duplikat-Bursts binnen 300ms
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 7972, windAvgMs: -0.32, hasTakeoffSpeed: true, hasLanded: false });
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 7996, windAvgMs: -0.32, hasTakeoffSpeed: true, hasLanded: false });
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 8005, windAvgMs: -0.32, hasTakeoffSpeed: true, hasLanded: false });
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 8289, windAvgMs: -0.32, hasTakeoffSpeed: true, hasLanded: false });
+    expect(snap.phase).toBe("flying"); // Darf durch Bursts NICHT als gelandet markiert werden!
+    expect(snap.inFlightTickCount).toBe(2);
+
+    // +2317ms: Wind ändert sich im Mittelhang auf -0.31 -> Tick 3!
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 9988, windAvgMs: -0.31, hasTakeoffSpeed: true, hasLanded: false });
+    expect(snap.hasLiveZoneReconstruction).toBe(true);
+    expect(snap.inFlightTickCount).toBe(3);
+
+    // Landung (len=117.5 mit altem Wind -0.31), 57ms später finaler Landewind -0.34 -> Tick 4 + Abschluss!
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 17538, windAvgMs: -0.31, hasTakeoffSpeed: true, hasLanded: true });
+    expect(snap.phase).toBe("flying");
+    snap = engine.pushTick({ jumperKey: "39:Luisa Goerlich", timestampMs: t0 + 17595, windAvgMs: -0.34, hasTakeoffSpeed: true, hasLanded: true });
+    expect(snap.phase).toBe("landed");
+    expect(snap.inFlightTickCount).toBe(4);
+    expect(snap.hasLiveZoneReconstruction).toBe(true);
+    expect(snap.zones[0].speedMs).not.toBeNull();
+    expect(snap.zones[4].speedMs).not.toBeNull();
+  });
 });

@@ -233,8 +233,8 @@ export class WindFlightReconstructor {
   private phase: FlightPhase = "waiting";
   private baselineWind: number | null = null;
   private flightStartMs: number | null = null;
+  private landedAtMs: number | null = null;
   private ticks: InternalTick[] = [];
-  private consecutiveIdentical = 0;
   private lockedZoneValues = new Map<number, { speedMs: number; tickCount: number }>();
 
   constructor(hillSize = 140, fixedDtSec: number | null = null) {
@@ -242,13 +242,19 @@ export class WindFlightReconstructor {
     this.fixedDtSec = fixedDtSec;
   }
 
+  private get maxFlightSec(): number {
+    if (this.hillSize > 165) return 7.0;
+    if (this.hillSize < 115) return 3.2;
+    return 4.0;
+  }
+
   public reset(jumperKey: string | null = null): void {
     this.jumperKey = jumperKey;
     this.phase = "waiting";
     this.baselineWind = null;
     this.flightStartMs = null;
+    this.landedAtMs = null;
     this.ticks = [];
-    this.consecutiveIdentical = 0;
     this.lockedZoneValues.clear();
   }
 
@@ -275,18 +281,18 @@ export class WindFlightReconstructor {
             rawTimestampMs: input.timestampMs,
           });
           if (input.hasLanded) {
-            this.phase = "landed";
+            this.landedAtMs = input.timestampMs;
           }
         }
         return this.getSnapshot();
       }
 
       const changed = Math.abs(input.windAvgMs - this.baselineWind) >= 1e-6;
-      if (!changed) {
+      // Sobald Anlaufgeschwindigkeit vorliegt (Absprung am Schanzentisch) ODER sich der Wind ändert -> Tick 1!
+      if (!changed && !input.hasTakeoffSpeed) {
         return this.getSnapshot();
       }
 
-      // Erster sich ändernder Wert → Tick k = 1 (Absprung am Schanzentisch)
       this.phase = "flying";
       this.flightStartMs = input.timestampMs;
       this.ticks.push({
@@ -295,37 +301,50 @@ export class WindFlightReconstructor {
         rawTimestampMs: input.timestampMs,
       });
       if (input.hasLanded) {
-        this.phase = "landed";
+        this.landedAtMs = input.timestampMs;
       }
       return this.getSnapshot();
     }
 
-    // 2. Bereits gelandet → eingefrorene Werte ignorieren
+    // 2. Bereits final gelandet → eingefrorene Werte ignorieren
     if (this.phase === "landed") {
       return this.getSnapshot();
     }
 
-    // 3. Im Flug: prüfen auf Landung (explizit oder >= 2 identische Folge-Ticks)
+    // 3. Im Flug (oder kurz nach Landung, wenn der finale Wind-Tick noch 50–1500ms nach der Weite eintrifft)
     const lastTick = this.ticks[this.ticks.length - 1];
     const isDuplicate = lastTick && Math.abs(input.windAvgMs - lastTick.avgMs) < 1e-6;
 
+    if (input.hasLanded && this.landedAtMs === null) {
+      this.landedAtMs = input.timestampMs;
+    }
+
     if (isDuplicate) {
-      this.consecutiveIdentical += 1;
-      if (input.hasLanded || this.consecutiveIdentical >= 2) {
+      // Rapid AnyCable/WebSocket-Bursts (oft 10–300ms auseinander) NICHT als Landung werten!
+      // Erst schließen, wenn Weite vorliegt und > 2s nach Landung kein neuer Wind-Tick mehr kam,
+      // oder im fixedDt-Batch-Modus (Tests) nach >= 2 identischen Ticks.
+      const msSinceLast = lastTick ? input.timestampMs - lastTick.rawTimestampMs : 0;
+      if (
+        (this.landedAtMs !== null && input.timestampMs - this.landedAtMs >= 2000) ||
+        (this.fixedDtSec !== null && msSinceLast >= this.fixedDtSec * 1500)
+      ) {
         this.phase = "landed";
       }
       return this.getSnapshot();
     }
 
-    this.consecutiveIdentical = 0;
     const nextIdx = this.ticks.length + 1;
-    const elapsedSec =
-      this.fixedDtSec !== null
-        ? nextIdx * this.fixedDtSec
-        : Math.max(
-            (lastTick?.tSec ?? 0) + 0.15,
-            ((input.timestampMs - (this.flightStartMs ?? input.timestampMs)) / 1000) + 0.4,
-          );
+    let elapsedSec: number;
+    if (this.fixedDtSec !== null) {
+      elapsedSec = nextIdx * this.fixedDtSec;
+    } else {
+      const rawElapsed =
+        ((input.timestampMs - (this.flightStartMs ?? input.timestampMs)) / 1000) + 0.4;
+      // FIS/Berkutschi publiziert den finalen Landewind oft einige Sekunden nach realem Touchdown:
+      // auf physikalisch plausible Flugdauer begrenzen, damit die letzte Zone exakt gewichtet wird!
+      const capped = Math.min(rawElapsed, this.maxFlightSec);
+      elapsedSec = Math.max((lastTick?.tSec ?? 0) + 0.2, capped);
+    }
 
     this.ticks.push({
       tSec: elapsedSec,
@@ -333,7 +352,8 @@ export class WindFlightReconstructor {
       rawTimestampMs: input.timestampMs,
     });
 
-    if (input.hasLanded) {
+    // Wenn bereits gelandet UND dieser finale veränderte Wind-Tick verarbeitet wurde -> Flug abschließen!
+    if (this.landedAtMs !== null) {
       this.phase = "landed";
     }
 
